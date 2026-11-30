@@ -77,6 +77,49 @@ function formatClaudePlan(subType, tier) {
   return base || null;
 }
 
+/** Normalizes Claude Code's `cedar_ember` / `juniper_tide` banked reset grants from /api/oauth/usage?cedar_ember=1. */
+export function parseClaudeResetCredits(raw, {now = Date.now()} = {}) {
+  const ce = raw?.cedar_ember;
+  const jt = raw?.juniper_tide;
+  const items = [];
+  if (ce && typeof ce === 'object' && Array.isArray(ce.grants)) {
+    for (const [idx, g] of ce.grants.entries()) {
+      if (!g || typeof g !== 'object' || g.paused) continue;
+      const left = typeof g.resets_left === 'number' ? g.resets_left : 0;
+      if (left <= 0) continue;
+      const expiresAt = parseTimestamp(g.ends_at);
+      if (expiresAt != null && expiresAt <= now) continue;
+      items.push({
+        id: String(g.id || `claude-reset-${idx}`),
+        title: typeof g.label === 'string' && g.label.trim() ? g.label.trim() : 'Full limit reset',
+        resetType: typeof g.type === 'string' ? g.type : 'full',
+        status: 'available',
+        count: left,
+        grantedAt: parseTimestamp(g.starts_at),
+        expiresAt,
+      });
+    }
+  }
+  if (jt && typeof jt === 'object' && jt.eligible && jt.available) {
+    const expiresAt = parseTimestamp(jt.weekly_resets_at);
+    if (expiresAt == null || expiresAt > now) {
+      items.push({
+        id: 'juniper-weekly-reset',
+        title: 'Weekly free reset',
+        resetType: 'weekly',
+        status: 'available',
+        count: typeof jt.resets_per_week === 'number' && jt.resets_per_week > 0 ? jt.resets_per_week : 1,
+        grantedAt: null,
+        expiresAt,
+      });
+    }
+  }
+  if (!items.length) return null;
+  items.sort((a, b) => (a.expiresAt ?? Infinity) - (b.expiresAt ?? Infinity));
+  const availableCount = items.reduce((sum, item) => sum + (item.count ?? 1), 0);
+  return {availableCount, items};
+}
+
 /** Normalizes Anthropic's /api/oauth/usage (or ~/.claude.json cachedUsageUtilization.utilization) payload. */
 export function parseClaudeUsage(raw, {now = Date.now(), plan = null, source = 'api', asOf = now, note = null, warnAt = DEFAULT_WARN_AT} = {}) {
   const u = raw && typeof raw === 'object' ? raw : null;
@@ -120,6 +163,7 @@ export function parseClaudeUsage(raw, {now = Date.now(), plan = null, source = '
     else if (typeof ex.utilization === 'number') extra = `Extra usage ${clampPct(ex.utilization)}%`;
     else extra = 'Extra usage enabled';
   }
+  const resetCredits = parseClaudeResetCredits(u, {now});
   return {
     agent: 'claude',
     available: normalized.length > 0,
@@ -130,6 +174,7 @@ export function parseClaudeUsage(raw, {now = Date.now(), plan = null, source = '
     level: worstLevel(normalized),
     windows: normalized,
     extra,
+    resetCredits,
     note,
   };
 }
@@ -276,8 +321,36 @@ export function parseCodexUsage(raw, {now = Date.now(), resetCreditsRaw = null, 
   };
 }
 
-/** Normalizes Google Antigravity's retrieveUserQuotaSummary response. */
-export function parseAntigravityQuota(raw, {now = Date.now(), plan = null, source = 'api', asOf = now, note = null, warnAt = DEFAULT_WARN_AT} = {}) {
+/** Normalizes Antigravity's bankedResets / banked_resets array when returned by RetrieveUserQuotaSummary. */
+export function parseAntigravityResetCredits(raw, {now = Date.now()} = {}) {
+  const container = raw?.response && typeof raw.response === 'object' ? raw.response : raw;
+  const list = Array.isArray(container?.bankedResets) ? container.bankedResets
+    : Array.isArray(container?.banked_resets) ? container.banked_resets : [];
+  if (!list.length) return null;
+  const items = [];
+  for (const [idx, b] of list.entries()) {
+    if (!b || typeof b !== 'object') continue;
+    const count = Number(b.remainingCount ?? b.remaining_count ?? 1);
+    if (!Number.isFinite(count) || count <= 0) continue;
+    const expiresAt = parseTimestamp(b.expireTime ?? b.expire_time);
+    if (expiresAt != null && expiresAt <= now) continue;
+    const label = b.displayLabel ?? b.display_label;
+    items.push({
+      id: String(b.resetId ?? b.reset_id ?? `agy-reset-${idx}`),
+      title: typeof label === 'string' && label.trim() ? label.trim() : 'Quota reset',
+      status: 'available',
+      count,
+      grantedAt: null,
+      expiresAt,
+    });
+  }
+  if (!items.length) return null;
+  items.sort((a, b) => (a.expiresAt ?? Infinity) - (b.expiresAt ?? Infinity));
+  return {availableCount: items.reduce((s, i) => s + (i.count ?? 1), 0), items};
+}
+
+/** Normalizes Google Antigravity's retrieveUserQuotaSummary (and optional loadCodeAssist tier) response. */
+export function parseAntigravityQuota(raw, {now = Date.now(), plan = null, tierInfo = null, source = 'api', asOf = now, note = null, warnAt = DEFAULT_WARN_AT} = {}) {
   const groups = Array.isArray(raw?.groups) ? raw.groups : Array.isArray(raw?.response?.groups) ? raw.response.groups : [];
   const windows = [];
   for (const g of groups) {
@@ -302,16 +375,23 @@ export function parseAntigravityQuota(raw, {now = Date.now(), plan = null, sourc
     windows.push(...buckets);
   }
   const normalized = applyWindowResets(windows, now, warnAt);
+  const resolvedPlan = tierInfo?.paidTier?.name || tierInfo?.currentTier?.name || plan;
+  let extra = null;
+  const availCredits = Array.isArray(tierInfo?.paidTier?.availableCredits) ? tierInfo.paidTier.availableCredits : [];
+  const creditWithAmt = availCredits.find(c => Number(c?.creditAmount ?? c?.credit_amount) > 0);
+  if (creditWithAmt) extra = `${Number(creditWithAmt.creditAmount ?? creditWithAmt.credit_amount).toLocaleString()} AI credits`;
+  const resetCredits = parseAntigravityResetCredits(raw, {now});
   return {
     agent: 'antigravity',
     available: normalized.length > 0,
     source: normalized.length ? source : 'none',
-    plan,
+    plan: resolvedPlan,
     asOf: normalized.length ? asOf : null,
     stale: source === 'cache',
     level: worstLevel(normalized),
     windows: normalized,
-    extra: null,
+    extra,
+    resetCredits,
     note,
   };
 }
@@ -342,8 +422,10 @@ function hydrateCached(lastGood, now, warnAt, note) {
   let resetCredits = null;
   if (lastGood.resetCredits) {
     const items = (lastGood.resetCredits.items || []).filter(c => c.expiresAt == null || c.expiresAt > now);
-    const availableCount = lastGood.resetCredits.items?.length ? items.length : (lastGood.resetCredits.availableCount || 0);
-    resetCredits = {availableCount, items};
+    const availableCount = lastGood.resetCredits.items?.length
+      ? items.reduce((s, c) => s + (c.count ?? 1), 0)
+      : (lastGood.resetCredits.availableCount || 0);
+    if (availableCount > 0 || items.length > 0) resetCredits = {availableCount, items};
   }
   return {
     ...lastGood,
@@ -487,11 +569,11 @@ export async function readClaudeLimits({home = os.homedir(), apiEnabled = true, 
   }
 
   try {
-    const r = await fetchImpl('https://api.anthropic.com/api/oauth/usage', {
+    const r = await fetchImpl('https://api.anthropic.com/api/oauth/usage?cedar_ember=1', {
       headers: {
         Authorization: `Bearer ${oauth.accessToken}`,
         'anthropic-beta': 'oauth-2025-04-20',
-        'User-Agent': 'claude-code/2.1',
+        'User-Agent': 'claude-cli/2.1.332 (external, cli)',
         Accept: 'application/json',
       },
       signal: AbortSignal.timeout(API_TIMEOUT_MS),
@@ -533,17 +615,26 @@ export async function readAntigravityLimits({home = os.homedir(), apiEnabled = t
   }
 
   try {
-    const r = await fetchImpl('https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token.access_token}`,
-        'Content-Type': 'application/json',
-        'User-Agent': 'antigravity/cli/1.5.20',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify({project: 'aicode-consumers'}),
-      signal: AbortSignal.timeout(API_TIMEOUT_MS),
-    });
+    const agyHeaders = {
+      Authorization: `Bearer ${token.access_token}`,
+      'Content-Type': 'application/json',
+      'User-Agent': 'antigravity/cli/1.5.20',
+      Accept: 'application/json',
+    };
+    const [r, tierRes] = await Promise.all([
+      fetchImpl('https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary', {
+        method: 'POST',
+        headers: agyHeaders,
+        body: JSON.stringify({project: 'aicode-consumers'}),
+        signal: AbortSignal.timeout(API_TIMEOUT_MS),
+      }),
+      fetchImpl('https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist', {
+        method: 'POST',
+        headers: agyHeaders,
+        body: JSON.stringify({metadata: {ideType: 'ANTIGRAVITY'}}),
+        signal: AbortSignal.timeout(API_TIMEOUT_MS),
+      }).catch(() => null),
+    ]);
     if (r.status === 401 || r.status === 403) {
       return fallback('Sign-in token expired — open Antigravity once to refresh');
     }
@@ -552,7 +643,8 @@ export async function readAntigravityLimits({home = os.homedir(), apiEnabled = t
       return {...err, _backoff: r.status === 429 || r.status >= 500};
     }
     const data = await r.json();
-    const parsed = parseAntigravityQuota(data, {now, plan, source: 'api', asOf: now, warnAt});
+    const tierInfo = tierRes?.ok ? await tierRes.json().catch(() => null) : null;
+    const parsed = parseAntigravityQuota(data, {now, plan, tierInfo, source: 'api', asOf: now, warnAt});
     if (!parsed.available) return fallback('Quota API returned no limit buckets');
     return parsed;
   } catch (e) {
@@ -576,18 +668,22 @@ export function appendSample(points = [], sample, now = sample.at) {
 
 /**
  * Estimates burn rate (%/hr) and when the window will reach 100%, using samples from the current reset cycle.
- * Returns null if already at 0% or 100%, or without at least 10 minutes and +2% of upward usage.
+ * Requires enough observation span for the window size so short bursts don't create noisy weekly forecasts.
  */
 export function computeBurnRate(samples, window, now = Date.now()) {
   if (!window || window.usedPercent <= 0 || window.usedPercent >= 100 || !window.resetsAt || window.resetsAt <= now) return null;
   if (!Array.isArray(samples) || samples.length < 2) return null;
+  const isLong = (window.windowMinutes || 300) >= 1440;
+  const minSpanMs = isLong ? 3 * HOUR : 15 * 60000;
+  const minUsed = isLong ? 25 : 15;
+  if (window.usedPercent < minUsed) return null;
   // Filter to samples belonging to the same reset window (resetsAt within ±3 min).
   const cycle = samples.filter(s => s.resetsAt != null && Math.abs(s.resetsAt - window.resetsAt) <= 180000 && s.at <= now);
   if (cycle.length < 2) return null;
   const first = cycle[0], last = cycle.at(-1);
   const spanMs = last.at - first.at;
   const delta = last.usedPercent - first.usedPercent;
-  if (spanMs < 10 * 60000 || delta < 2) return null;
+  if (spanMs < minSpanMs || delta < 3) return null;
   const perHour = round1(delta / (spanMs / HOUR));
   if (perHour <= 0) return null;
   const remainingPct = 100 - window.usedPercent;

@@ -35,6 +35,7 @@ function WindowRow({w, now}: {w: AiLimitWindow; now: number}) {
   const remainingMs = w.resetsAt != null ? w.resetsAt - now : null;
   const isReset = w.reset || (remainingMs != null && remainingMs <= 0);
   const used = isReset ? 0 : w.usedPercent;
+  const leftPct = Math.max(0, Math.round((100 - used) * 10) / 10);
   const level = isReset ? 'ok' : w.level;
   const barColor = level === 'ok' ? 'var(--lime)' : levelColor[level];
   const hitSoon = !isReset && w.forecast?.willHitBeforeReset && w.forecast.hitAt > now;
@@ -52,14 +53,23 @@ function WindowRow({w, now}: {w: AiLimitWindow; now: number}) {
           <strong className={`mono ${level === 'critical' ? 'red' : level === 'warn' ? 'amber' : ''}`}>{pct(used)}</strong>
         </span>
       </div>
-      <div className="meter"><span style={{width: `${Math.min(100, Math.max(0, used))}%`, background: barColor}} /></div>
+      <div
+        className="meter"
+        role="progressbar"
+        aria-label={`${w.group ? `${w.group} ` : ''}${w.label} usage`}
+        aria-valuenow={Math.round(used)}
+        aria-valuemin={0}
+        aria-valuemax={100}
+      >
+        <span style={{width: `${Math.min(100, Math.max(0, used))}%`, background: barColor}} />
+      </div>
       <div className="ai-win-sub">
         {isReset ? (
           <span className="dim">Window reset</span>
         ) : used >= 100 ? (
           <span className="red">Limit reached</span>
         ) : (
-          <span className="dim">{pct(Math.max(0, Math.round((100 - used) * 10) / 10))} left</span>
+          <span className="dim">{pct(leftPct)} left</span>
         )}
         {w.resetsAt != null && (isReset ? (
           <span className="ai-reset" title={`Reset ${formatResetTooltip(w.resetsAt)}`}>
@@ -76,23 +86,27 @@ function WindowRow({w, now}: {w: AiLimitWindow; now: number}) {
 }
 
 function ResetCreditsBlock({credits, now}: {credits: AiResetCredits; now: number}) {
+  const [expanded, setExpanded] = useState(false);
   const items = credits.items || [];
   const activeCount = items.length
-    ? items.filter(c => c.expiresAt == null || c.expiresAt > now).length
+    ? items.reduce((sum, c) => sum + (c.expiresAt == null || c.expiresAt > now ? (c.count ?? 1) : 0), 0)
     : credits.availableCount;
   if (!activeCount && !items.length) return null;
+
+  const shown = expanded ? items : items.slice(0, 3);
+  const hiddenCount = items.length - shown.length;
 
   return (
     <div className="ai-resets">
       <div className="ai-resets-head">
         <span><RotateCcw size={12} /> Banked resets</span>
-        <strong className={`ai-resets-count${activeCount > 0 ? ' lime' : ' dim'}`}>
+        <span className={`ai-resets-pill${activeCount > 0 ? ' on' : ''}`}>
           {activeCount} available
-        </strong>
+        </span>
       </div>
-      {items.length > 0 && (
+      {shown.length > 0 && (
         <ul className="ai-resets-list">
-          {items.map(c => {
+          {shown.map(c => {
             const left = c.expiresAt != null ? c.expiresAt - now : null;
             const expired = left != null && left <= 0;
             const urgency = expired ? 'expired' : left != null && left <= 24 * 3600000 ? 'urgent' : left != null && left <= 72 * 3600000 ? 'soon' : 'normal';
@@ -102,16 +116,24 @@ function ResetCreditsBlock({credits, now}: {credits: AiResetCredits; now: number
             ].filter(Boolean).join(' · ');
             return (
               <li key={c.id} className={`ai-reset-row ${urgency}`} title={tip || undefined}>
-                <span className="ai-reset-title">{c.title}</span>
+                <span className="ai-reset-title">
+                  {c.title}
+                  {c.count && c.count > 1 && <em className="ai-reset-qty">×{c.count}</em>}
+                </span>
                 <span className="ai-reset-exp mono">
                   {c.expiresAt == null ? 'No expiry'
                     : expired ? `Expired ${ago(Math.max(0, -left!))}`
-                    : `${until(left!)} · ${formatShortDate(c.expiresAt, now)}`}
+                    : `Exp ${until(left!)} · ${formatShortDate(c.expiresAt, now)}`}
                 </span>
               </li>
             );
           })}
         </ul>
+      )}
+      {(hiddenCount > 0 || expanded) && items.length > 3 && (
+        <button type="button" className="ai-resets-more" onClick={() => setExpanded(v => !v)}>
+          {expanded ? 'Show fewer' : `Show all ${items.length} resets`}
+        </button>
       )}
     </div>
   );
@@ -122,12 +144,15 @@ function AgentLimitCard({a, now}: {a: AgentLimits; now: number}) {
   const src = SOURCE_LABEL[a.source];
   const hasGroups = a.windows.some(w => w.group);
   const groups = useMemo(() => {
-    if (!hasGroups) return [{name: null as string | null, note: undefined as string | undefined, windows: a.windows}];
-    const map = new Map<string, {name: string; note?: string; windows: AiLimitWindow[]}>();
+    if (!hasGroups) return [{name: null as string | null, note: undefined as string | undefined, level: 'ok' as const, windows: a.windows}];
+    const map = new Map<string, {name: string; note?: string; level: 'ok' | 'warn' | 'critical'; windows: AiLimitWindow[]}>();
     for (const w of a.windows) {
       const key = w.group || 'General';
-      if (!map.has(key)) map.set(key, {name: key, note: w.groupNote, windows: []});
-      map.get(key)!.windows.push(w);
+      if (!map.has(key)) map.set(key, {name: key, note: w.groupNote, level: 'ok', windows: []});
+      const entry = map.get(key)!;
+      entry.windows.push(w);
+      if (w.level === 'critical') entry.level = 'critical';
+      else if (w.level === 'warn' && entry.level === 'ok') entry.level = 'warn';
     }
     return [...map.values()];
   }, [a.windows, hasGroups]);
@@ -137,11 +162,11 @@ function AgentLimitCard({a, now}: {a: AgentLimits; now: number}) {
   const badgeCls = !a.available ? 'muted' : a.level === 'critical' ? 'failed' : a.level === 'warn' ? 'warn' : 'green';
 
   return (
-    <div className={`ai-limit-card level-${a.available ? a.level : 'muted'}`}>
+    <article className={`ai-limit-card level-${a.available ? a.level : 'muted'}${hasGroups ? ' has-groups' : ''}`}>
       <div className="ai-limit-head">
         <span className={`agent-logo ${meta.cls}`}>{meta.icon}</span>
         <div className="ai-limit-title">
-          <h3>{meta.title}{a.plan && <span className="ai-plan">{a.plan}</span>}</h3>
+          <h3><span>{meta.title}</span>{a.plan && <span className="ai-plan">{a.plan}</span>}</h3>
           <p title={src.tip}>
             <span className={`ai-src${a.stale ? ' stale' : ''}`}>{src.text}</span>
             {a.asOf != null && <> · {ago(Math.max(0, now - a.asOf))}</>}
@@ -153,7 +178,7 @@ function AgentLimitCard({a, now}: {a: AgentLimits; now: number}) {
       {a.available ? (
         <div className={`ai-limit-body${hasGroups ? ' grouped' : ''}`}>
           {groups.map((g, gi) => (
-            <div className="ai-limit-group" key={g.name ?? gi}>
+            <div className={`ai-limit-group${g.name ? ` boxed level-${g.level}` : ''}`} key={g.name ?? gi}>
               {g.name && (
                 <div className="ai-group-head" title={g.note}>
                   <span>{g.name}</span>
@@ -178,7 +203,7 @@ function AgentLimitCard({a, now}: {a: AgentLimits; now: number}) {
           {a.available && a.note && <span className="ai-note"><AlertTriangle size={12} /> {a.note}</span>}
         </div>
       )}
-    </div>
+    </article>
   );
 }
 
@@ -200,7 +225,6 @@ function LimitsHistory({agents}: {agents: AgentLimits[]}) {
       }))
       .filter(e => e.pts.length >= 2);
     if (!entries.length) return null;
-    // Merge timestamps across all windows of the selected agent so AreaChart plots a shared timeline.
     const times = [...new Set(entries.flatMap(e => e.pts.map(p => p.at)))].sort((a, b) => a - b);
     if (times.length < 2) return null;
     const series = entries.map(e => {
@@ -253,7 +277,7 @@ function LimitsHistory({agents}: {agents: AgentLimits[]}) {
   );
 }
 
-export default function AiLimitsPanel({now}: {now: number}) {
+export default function AiLimitsPanel({now, refreshTick = 0}: {now: number; refreshTick?: number}) {
   const [data, setData] = useState<AiLimitsResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -280,20 +304,37 @@ export default function AiLimitsPanel({now}: {now: number}) {
     return () => clearInterval(id);
   }, [load]);
 
+  useEffect(() => {
+    if (refreshTick > 0) load(true);
+  }, [refreshTick, load]);
+
   if (data && !data.enabled) return null;
 
   const agents = data?.agents || [];
   const activeCount = agents.filter(a => a.available).length;
-  const sub = !data
-    ? 'Subscription quotas and rolling reset windows'
-    : activeCount
-      ? `${activeCount} of ${agents.length} reporting · checked ${data.updatedAt ? ago(Math.max(0, now - data.updatedAt)) : 'recently'}`
-      : 'Subscription quotas for Claude Code, Codex and Antigravity';
+  const totalResets = agents.reduce((sum, a) => {
+    const rc = a.resetCredits;
+    if (!rc) return sum;
+    if (rc.items?.length) return sum + rc.items.reduce((s, c) => s + (c.expiresAt == null || c.expiresAt > now ? (c.count ?? 1) : 0), 0);
+    return sum + rc.availableCount;
+  }, 0);
+  const soonestExpiry = agents
+    .flatMap(a => a.resetCredits?.items || [])
+    .map(c => c.expiresAt)
+    .filter((t): t is number => t != null && t > now)
+    .sort((a, b) => a - b)[0] ?? null;
+
+  const subParts = !data ? ['Subscription quotas, reset windows and banked resets'] : [
+    activeCount ? `${activeCount} of ${agents.length} reporting` : 'Subscription quotas for Claude Code, Codex and Antigravity',
+    totalResets > 0 ? `${totalResets} banked ${totalResets === 1 ? 'reset' : 'resets'}${soonestExpiry != null && soonestExpiry - now <= 72 * 3600000 ? ` · next expires in ${until(soonestExpiry - now)}` : ''}` : null,
+    data.updatedAt ? `checked ${ago(Math.max(0, now - data.updatedAt))}` : null,
+  ].filter(Boolean);
 
   return (
     <Panel
       title="Usage limits"
-      sub={sub}
+      sub={subParts.join(' · ')}
+      className="ai-limits-panel"
       action={
         <button className="button small" onClick={() => load(true)} disabled={loading} title="Refresh usage limits">
           <RefreshCw size={13} className={loading ? 'spin' : ''} /> Refresh
@@ -304,7 +345,7 @@ export default function AiLimitsPanel({now}: {now: number}) {
         <Empty compact icon={AlertTriangle} title="Unable to load usage limits">{error}</Empty>
       ) : !data ? (
         <div className="ai-limits-grid count-3">
-          {[0, 1, 2].map(i => <div className="ai-limit-card" key={i}><Skeleton h={120} /></div>)}
+          {[0, 1, 2].map(i => <div className="ai-limit-card" key={i}><Skeleton h={148} /></div>)}
         </div>
       ) : !agents.length ? (
         <Empty compact icon={Gauge} title="No trackable AI services detected">Install and sign in to Claude Code, Codex or Antigravity to see subscription limits here.</Empty>

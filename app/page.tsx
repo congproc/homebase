@@ -83,6 +83,7 @@ function Home() {
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [refreshTick, setRefreshTick] = useState(0);
   const [now, setNow] = useState(() => Date.now());
   const [palette, setPalette] = useState(false);
   const [updateRequest, setUpdateRequest] = useState(0); // top-bar Update button presses
@@ -131,6 +132,7 @@ function Home() {
 
   const manualRefresh = async () => {
     setRefreshing(true);
+    setRefreshTick(n => n + 1);
     await Promise.all([refresh(), new Promise(r => setTimeout(r, 450))]);
     setRefreshing(false);
   };
@@ -379,8 +381,8 @@ function Home() {
           {page === 'Traffic' && <TrafficPanel token={d?.token} />}
           {page === 'Services' && (tab === 'containers' ? containersPanel(true) : <PowerPanel mode="services" token={d?.token} />)}
           {page === 'AI & terminals' && <>
+            {has('ai') && <AiLimitsPanel now={now} refreshTick={refreshTick} />}
             {has('ai') && <AiPanel d={d} detailed busy={busy} pending={pending} onAgent={agentAction} />}
-            {has('ai') && <AiLimitsPanel now={now} />}
             {has('ai') && !!d?.models.length && <ModelsPanel d={d} />}
             {has('tmux') && tmuxPanel(true)}
           </>}

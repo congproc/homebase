@@ -8,6 +8,8 @@ import {
   computeBurnRate,
   createAiLimits,
   parseAntigravityQuota,
+  parseAntigravityResetCredits,
+  parseClaudeResetCredits,
   parseClaudeUsage,
   parseCodexRateLimits,
   parseCodexResetCredits,
@@ -251,7 +253,24 @@ test('readCodexLimits queries WHAM API online and falls back to local logs on au
   assert.match(fallback.note, /expired/i);
 });
 
-test('parseAntigravityQuota converts remainingFraction, groups buckets, and sorts 5h before weekly', () => {
+test('parseClaudeResetCredits extracts cedar_ember grants and ignores paused/expired grants', () => {
+  const rc = parseClaudeResetCredits({
+    cedar_ember: {
+      eligible: true,
+      grants: [
+        {id: 'expired', label: 'Old reset', resets_left: 1, ends_at: '2026-11-29T00:00:00Z', paused: false},
+        {id: 'paused', label: 'Paused reset', resets_left: 1, ends_at: '2026-12-10T00:00:00Z', paused: true},
+        {id: 'full-reset-2611', label: 'One full limit reset (November 2026)', resets_left: 1, starts_at: '2026-11-10T21:30:00Z', ends_at: '2026-12-10T22:00:00Z', paused: false},
+      ],
+    },
+  }, {now: NOW});
+  assert.equal(rc.availableCount, 1);
+  assert.equal(rc.items.length, 1);
+  assert.equal(rc.items[0].id, 'full-reset-2611');
+  assert.equal(rc.items[0].title, 'One full limit reset (November 2026)');
+});
+
+test('parseAntigravityQuota converts remainingFraction, groups buckets, extracts tier & banked resets, and sorts 5h before weekly', () => {
   const res = parseAntigravityQuota({
     groups: [
       {
@@ -271,9 +290,14 @@ test('parseAntigravityQuota converts remainingFraction, groups buckets, and sort
         ],
       },
     ],
-  }, {now: NOW, plan: 'Consumer'});
+    bankedResets: [
+      {resetId: 'br-1', displayLabel: 'Banked quota reset', remainingCount: 2, expireTime: '2026-12-15T00:00:00Z'},
+      {resetId: 'br-old', displayLabel: 'Expired', remainingCount: 1, expireTime: '2026-11-20T00:00:00Z'},
+    ],
+  }, {now: NOW, plan: 'Consumer', tierInfo: {paidTier: {name: 'Google AI Pro'}}});
 
   assert.equal(res.available, true);
+  assert.equal(res.plan, 'Google AI Pro');
   assert.equal(res.level, 'critical');
   assert.deepEqual(res.windows.map(w => [w.id, w.group, w.usedPercent, w.level]), [
     ['gemini-5h', 'Gemini Models', 1.3, 'ok'],
@@ -282,6 +306,9 @@ test('parseAntigravityQuota converts remainingFraction, groups buckets, and sort
     ['3p-weekly', 'Claude and GPT models', 50, 'ok'],
   ]);
   assert.equal(res.windows[0].groupNote, 'Gemini 4 Neon, Gemini 3.8 Flash');
+  assert.equal(res.resetCredits.availableCount, 2);
+  assert.equal(res.resetCredits.items[0].id, 'br-1');
+  assert.equal(parseAntigravityResetCredits({banked_resets: [{reset_id: 's1', display_label: 'Snake', remaining_count: 1, expire_time: '2026-12-10T00:00:00Z'}]}, {now: NOW}).availableCount, 1);
 });
 
 test('readAntigravityLimits falls back to lastGood when token is expired', async () => {

@@ -63,7 +63,7 @@ export type AiLimitWindow = {
   level: 'ok' | 'warn' | 'critical'; forecast?: AiLimitForecast | null;
 };
 export type AiResetCredit = {
-  id: string; title: string; resetType?: string; status: string;
+  id: string; title: string; resetType?: string; status: string; count?: number;
   grantedAt: number | null; expiresAt: number | null;
 };
 export type AiResetCredits = {availableCount: number; items: AiResetCredit[]};
