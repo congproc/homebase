@@ -13,6 +13,7 @@
   "aiLimits": {
     "enabled": true,
     "claudeApi": true,
+    "codexApi": true,
     "antigravityApi": true,
     "warnAt": [80, 95]
   }

@@ -66,6 +66,7 @@ const aiWarnAt = Array.isArray(rawAiLimits.warnAt) && rawAiLimits.warnAt.length 
 const aiLimits = {
   enabled: rawAiLimits.enabled !== false,
   claudeApi: rawAiLimits.claudeApi !== false,
+  codexApi: rawAiLimits.codexApi !== false,
   antigravityApi: rawAiLimits.antigravityApi !== false,
   warnAt: aiWarnAt,
 };

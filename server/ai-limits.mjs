@@ -1,7 +1,8 @@
 // Subscription usage and rate-limit tracking for coding agents: Claude Code, Codex, and Google Antigravity.
-//  - Codex: local-only, parsed from the newest rollout-*.jsonl under ~/.codex/sessions.
 //  - Claude Code: Anthropic's OAuth usage endpoint using ~/.claude/.credentials.json (read-only, never refreshed),
 //    falling back to ~/.claude.json's cachedUsageUtilization and Homebase's last good reading.
+//  - Codex: ChatGPT's /backend-api/wham/usage + /backend-api/wham/rate-limit-reset-credits using ~/.codex/auth.json
+//    (read-only, never refreshed), falling back to local rollout-*.jsonl under ~/.codex/sessions.
 //  - Antigravity: Google's retrieveUserQuotaSummary endpoint using ~/.gemini/antigravity-cli/antigravity-oauth-token
 //    (read-only, never refreshed), falling back to Homebase's last good reading.
 // State & 7-day sample history live in ~/.local/state/homebase/ai-limits.json (no tokens or emails are stored).
@@ -180,7 +181,98 @@ export function parseCodexRateLimits(event, {now = Date.now(), fallbackAt = now,
     level: worstLevel(normalized),
     windows: normalized,
     extra,
+    resetCredits: null,
     note: null,
+  };
+}
+
+/** Normalizes ChatGPT/Codex /backend-api/wham/rate-limit-reset-credits response. */
+export function parseCodexResetCredits(raw, {now = Date.now()} = {}) {
+  if (!raw || typeof raw !== 'object') return null;
+  const list = Array.isArray(raw.credits) ? raw.credits : [];
+  const items = list
+    .filter(c => c && typeof c === 'object' && c.status === 'available')
+    .map((c, idx) => {
+      const expiresAt = parseTimestamp(c.expires_at);
+      const grantedAt = parseTimestamp(c.granted_at);
+      return {
+        id: String(c.id || `reset-${idx}`),
+        title: typeof c.title === 'string' && c.title.trim() ? c.title.trim() : 'Rate limit reset',
+        resetType: typeof c.reset_type === 'string' ? c.reset_type : undefined,
+        status: 'available',
+        grantedAt,
+        expiresAt,
+      };
+    })
+    .filter(c => c.expiresAt == null || c.expiresAt > now)
+    .sort((a, b) => (a.expiresAt ?? Infinity) - (b.expiresAt ?? Infinity));
+  const availableCount = typeof raw.available_count === 'number' && Number.isFinite(raw.available_count)
+    ? Math.max(items.length, raw.available_count)
+    : items.length;
+  return {availableCount, items};
+}
+
+/** Normalizes ChatGPT/Codex /backend-api/wham/usage (and optional reset-credits) payload. */
+export function parseCodexUsage(raw, {now = Date.now(), resetCreditsRaw = null, source = 'api', asOf = now, note = null, warnAt = DEFAULT_WARN_AT} = {}) {
+  if (!raw || typeof raw !== 'object') {
+    return {agent: 'codex', available: false, source: 'none', plan: null, asOf: null, stale: false, level: 'ok', windows: [], extra: null, resetCredits: null, note};
+  }
+  const windows = [];
+  const pushWindow = (slot, id, defaultLabel, defaultMinutes, group) => {
+    if (!slot || typeof slot !== 'object' || typeof slot.used_percent !== 'number') return;
+    const secs = Number(slot.limit_window_seconds);
+    const windowMinutes = Number.isFinite(secs) && secs > 0 ? Math.round(secs / 60) : defaultMinutes;
+    const resetsAt = parseTimestamp(slot.reset_at)
+      ?? (typeof slot.reset_after_seconds === 'number' && Number.isFinite(slot.reset_after_seconds) ? asOf + Math.round(slot.reset_after_seconds * 1000) : null);
+    windows.push({
+      id,
+      label: codexWindowLabel(windowMinutes, defaultLabel),
+      ...(group ? {group} : {}),
+      windowMinutes,
+      usedPercent: clampPct(slot.used_percent),
+      resetsAt,
+    });
+  };
+  const rl = raw.rate_limit;
+  if (rl && typeof rl === 'object') {
+    pushWindow(rl.primary_window, '5h', '5-hour', 300);
+    pushWindow(rl.secondary_window, '7d', 'Weekly', 10080);
+  }
+  const cr = raw.code_review_rate_limit;
+  if (cr && typeof cr === 'object') {
+    pushWindow(cr.primary_window, 'cr-5h', 'Code review · 5-hour', 300);
+    pushWindow(cr.secondary_window, 'cr-7d', 'Code review · Weekly', 10080);
+  }
+  if (Array.isArray(raw.additional_rate_limits)) {
+    for (const item of raw.additional_rate_limits) {
+      const name = item?.limit_name || item?.metered_feature || 'Additional';
+      const slug = String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 24) || 'extra';
+      const sub = item?.rate_limit || item;
+      pushWindow(sub?.primary_window, `${slug}-5h`, `${name} · 5-hour`, 300);
+      pushWindow(sub?.secondary_window, `${slug}-7d`, `${name} · Weekly`, 10080);
+    }
+  }
+  const normalized = applyWindowResets(windows, now, warnAt);
+  let extra = null;
+  if (raw.credits?.unlimited) extra = 'Unlimited credits';
+  else if (raw.credits?.has_credits && Number(raw.credits.balance) > 0) extra = `Credits: ${raw.credits.balance}`;
+
+  let resetCredits = parseCodexResetCredits(resetCreditsRaw, {now});
+  if (!resetCredits && raw.rate_limit_reset_credits && typeof raw.rate_limit_reset_credits.available_count === 'number') {
+    resetCredits = {availableCount: Math.max(0, raw.rate_limit_reset_credits.available_count), items: []};
+  }
+  return {
+    agent: 'codex',
+    available: normalized.length > 0,
+    source: normalized.length ? source : 'none',
+    plan: titleWord(raw.plan_type),
+    asOf: normalized.length ? asOf : null,
+    stale: source === 'cache',
+    level: worstLevel(normalized),
+    windows: normalized,
+    extra,
+    resetCredits,
+    note,
   };
 }
 
@@ -247,6 +339,12 @@ async function readJsonFile(filePath) {
 function hydrateCached(lastGood, now, warnAt, note) {
   if (!lastGood || !Array.isArray(lastGood.windows) || !lastGood.windows.length) return null;
   const windows = applyWindowResets(lastGood.windows, now, warnAt);
+  let resetCredits = null;
+  if (lastGood.resetCredits) {
+    const items = (lastGood.resetCredits.items || []).filter(c => c.expiresAt == null || c.expiresAt > now);
+    const availableCount = lastGood.resetCredits.items?.length ? items.length : (lastGood.resetCredits.availableCount || 0);
+    resetCredits = {availableCount, items};
+  }
   return {
     ...lastGood,
     available: true,
@@ -254,12 +352,13 @@ function hydrateCached(lastGood, now, warnAt, note) {
     stale: true,
     level: worstLevel(windows),
     windows,
+    resetCredits,
     note,
   };
 }
 
 /** Reads Codex rate limits locally from ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl (newest first). */
-export async function readCodexLimits({home = os.homedir(), now = Date.now(), maxFiles = 15, warnAt = DEFAULT_WARN_AT} = {}) {
+export async function readCodexLocalLimits({home = os.homedir(), now = Date.now(), maxFiles = 15, warnAt = DEFAULT_WARN_AT} = {}) {
   const base = path.join(home, '.codex', 'sessions');
   const years = (await readdir(base).catch(() => [])).filter(d => /^\d{4}$/.test(d)).sort().reverse();
   const candidates = [];
@@ -279,7 +378,7 @@ export async function readCodexLimits({home = os.homedir(), now = Date.now(), ma
     }
   }
   if (!candidates.length) {
-    return {agent: 'codex', available: false, source: 'none', plan: null, asOf: null, stale: false, level: 'ok', windows: [], extra: null, note: 'No Codex sessions recorded yet'};
+    return {agent: 'codex', available: false, source: 'none', plan: null, asOf: null, stale: false, level: 'ok', windows: [], extra: null, resetCredits: null, note: 'No Codex sessions recorded yet'};
   }
   let best = null;
   for (const file of candidates) {
@@ -302,7 +401,63 @@ export async function readCodexLimits({home = os.homedir(), now = Date.now(), ma
     if (best && candidates.indexOf(file) >= 2) break;
   }
   if (best) return best;
-  return {agent: 'codex', available: false, source: 'none', plan: null, asOf: null, stale: false, level: 'ok', windows: [], extra: null, note: 'No rate-limit readings in recent Codex sessions'};
+  return {agent: 'codex', available: false, source: 'none', plan: null, asOf: null, stale: false, level: 'ok', windows: [], extra: null, resetCredits: null, note: 'No rate-limit readings in recent Codex sessions'};
+}
+
+/** Reads Codex limits online via ChatGPT's WHAM usage + reset-credits endpoints, falling back to local logs / lastGood. */
+export async function readCodexLimits({home = os.homedir(), apiEnabled = true, fetchImpl = fetch, now = Date.now(), maxFiles = 15, lastGood = null, warnAt = DEFAULT_WARN_AT} = {}) {
+  const fallback = async reason => {
+    const local = await readCodexLocalLimits({home, now, maxFiles, warnAt});
+    const cached = hydrateCached(lastGood, now, warnAt, reason);
+    if (local.available && cached?.available) {
+      if ((local.asOf ?? 0) >= (cached.asOf ?? 0)) {
+        return {...local, resetCredits: cached.resetCredits, note: reason};
+      }
+      return cached;
+    }
+    if (local.available) return {...local, note: reason};
+    if (cached?.available) return cached;
+    return {...local, note: reason || local.note};
+  };
+
+  if (!apiEnabled) {
+    const local = await readCodexLocalLimits({home, now, maxFiles, warnAt});
+    return local.available ? local : (hydrateCached(lastGood, now, warnAt, 'Live API polling disabled in config') || local);
+  }
+
+  const auth = await readJsonFile(path.join(home, '.codex', 'auth.json'));
+  const token = auth?.tokens?.access_token;
+  const accountId = auth?.tokens?.account_id;
+  if (!token) return fallback(null);
+
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    ...(accountId ? {'ChatGPT-Account-Id': accountId} : {}),
+    'User-Agent': 'codex-cli/0.170',
+    Accept: 'application/json',
+  };
+
+  try {
+    const [usageRes, creditsRes] = await Promise.all([
+      fetchImpl('https://chatgpt.com/backend-api/wham/usage', {headers, signal: AbortSignal.timeout(API_TIMEOUT_MS)}),
+      fetchImpl('https://chatgpt.com/backend-api/wham/rate-limit-reset-credits', {headers, signal: AbortSignal.timeout(API_TIMEOUT_MS)}).catch(() => null),
+    ]);
+    if (usageRes.status === 401 || usageRes.status === 403) {
+      return fallback('Sign-in token expired — open Codex once to refresh');
+    }
+    if (!usageRes.ok) {
+      const err = await fallback(`Usage API returned HTTP ${usageRes.status}`);
+      return {...err, _backoff: usageRes.status === 429 || usageRes.status >= 500};
+    }
+    const usageData = await usageRes.json();
+    const creditsData = creditsRes?.ok ? await creditsRes.json().catch(() => null) : null;
+    const parsed = parseCodexUsage(usageData, {now, resetCreditsRaw: creditsData, source: 'api', asOf: now, warnAt});
+    if (!parsed.available) return fallback('Usage API returned no limit windows');
+    return parsed;
+  } catch (e) {
+    const err = await fallback(e?.name === 'TimeoutError' ? 'Codex usage API timed out' : 'Could not reach Codex usage API');
+    return {...err, _backoff: true};
+  }
 }
 
 /** Reads Claude Code limits via Anthropic's OAuth usage endpoint, falling back to ~/.claude.json cache or lastGood. */
@@ -444,7 +599,7 @@ export function computeBurnRate(samples, window, now = Date.now()) {
 async function hasLocalFootprint(home, agent) {
   const paths = {
     claude: [path.join(home, '.claude', '.credentials.json'), path.join(home, '.claude.json')],
-    codex: [path.join(home, '.codex', 'sessions')],
+    codex: [path.join(home, '.codex', 'auth.json'), path.join(home, '.codex', 'sessions')],
     antigravity: [path.join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token')],
   }[agent] || [];
   for (const p of paths) {
@@ -465,6 +620,7 @@ export function createAiLimits({
 } = {}) {
   const enabled = config.enabled !== false;
   const claudeApi = config.claudeApi !== false;
+  const codexApi = config.codexApi !== false;
   const antigravityApi = config.antigravityApi !== false;
   const warnAt = Array.isArray(config.warnAt) && config.warnAt.length === 2 ? config.warnAt : DEFAULT_WARN_AT;
 
@@ -504,7 +660,7 @@ export function createAiLimits({
     }
     let result;
     if (agent === 'codex') {
-      result = await readCodexLimits({home, now: t, warnAt});
+      result = await readCodexLimits({home, apiEnabled: codexApi, fetchImpl, now: t, lastGood, warnAt});
     } else if (agent === 'claude') {
       result = await readClaudeLimits({home, apiEnabled: claudeApi, fetchImpl, now: t, lastGood, warnAt});
     } else if (agent === 'antigravity') {
@@ -522,6 +678,7 @@ export function createAiLimits({
         plan: result.plan,
         asOf: result.asOf,
         extra: result.extra,
+        ...(result.resetCredits ? {resetCredits: result.resetCredits} : {}),
         windows: result.windows.map(({forecast: _f, ...w}) => w),
       };
     }

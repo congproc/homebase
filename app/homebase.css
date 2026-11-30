@@ -1620,7 +1620,24 @@ h1 { font-size: 28px; font-weight: 600; letter-spacing: -.8px; line-height: 1.2;
 }
 .ai-win .meter { margin-top: 0; }
 .ai-win-sub { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 11px; color: var(--text-3); }
-.ai-reset { display: inline-flex; align-items: center; gap: 3px; font-family: var(--mono); font-size: 11px; color: var(--text-3); }
+.ai-reset { display: inline-flex; align-items: center; gap: 3px; font-family: var(--mono); font-size: 11px; color: var(--text-3); white-space: nowrap; }
+.ai-resets { padding-top: 12px; border-top: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 8px; }
+.ai-resets-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; }
+.ai-resets-head > span { display: inline-flex; align-items: center; gap: 5px; color: var(--text-2); font-weight: 500; }
+.ai-resets-count { font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ai-resets-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.ai-reset-row {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 10px;
+  font-size: 11.5px; padding: 5px 8px; border-radius: 6px;
+  background: var(--surface-3); border: 1px solid transparent;
+}
+.ai-reset-row.soon { border-color: rgba(229, 187, 123, .26); }
+.ai-reset-row.urgent { border-color: rgba(239, 143, 125, .34); background: var(--red-bg); }
+.ai-reset-row.expired { opacity: .6; }
+.ai-reset-title { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ai-reset-exp { font-size: 11px; color: var(--text-3); white-space: nowrap; flex-shrink: 0; }
+.ai-reset-row.soon .ai-reset-exp { color: var(--amber); }
+.ai-reset-row.urgent .ai-reset-exp, .ai-reset-row.expired .ai-reset-exp { color: var(--red); }
 .ai-limit-empty { padding: 14px 0 4px; border-top: 1px solid var(--line-soft); font-size: 12.5px; color: var(--text-3); }
 .ai-limit-foot {
   margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line-soft);

@@ -10,6 +10,8 @@ import {
   parseAntigravityQuota,
   parseClaudeUsage,
   parseCodexRateLimits,
+  parseCodexResetCredits,
+  parseCodexUsage,
   readAntigravityLimits,
   readClaudeLimits,
   readCodexLimits,
@@ -157,11 +159,96 @@ test('readCodexLimits skips malformed lines and picks the newest rollout event',
     JSON.stringify({timestamp: '2026-11-30T13:31:00Z', type: 'event_msg', payload: {type: 'other'}}),
   ].join('\n') + '\n');
 
-  const res = await readCodexLimits({home, now: NOW});
+  const res = await readCodexLimits({home, apiEnabled: false, now: NOW});
   assert.equal(res.available, true);
   assert.equal(res.source, 'local-log');
   assert.equal(res.plan, 'Pro');
   assert.equal(res.windows[0].usedPercent, 11);
+});
+
+test('parseCodexUsage and parseCodexResetCredits parse online WHAM usage and banked reset expiry', () => {
+  const creditsRaw = {
+    available_count: 2,
+    credits: [
+      {id: 'c-late', status: 'available', title: 'Full reset (Weekly + 5 hr)', granted_at: '2026-11-26T05:00:00Z', expires_at: '2026-12-26T05:00:00Z'},
+      {id: 'c-expired', status: 'available', title: 'Expired reset', expires_at: '2026-11-29T00:00:00Z'},
+      {id: 'c-used', status: 'redeemed', title: 'Used reset', expires_at: '2026-12-20T00:00:00Z'},
+      {id: 'c-soon', status: 'available', title: 'Full reset (Weekly + 5 hr)', granted_at: '2026-11-01T21:57:30Z', expires_at: '2026-12-01T21:57:30Z'},
+    ],
+  };
+  const rc = parseCodexResetCredits(creditsRaw, {now: NOW});
+  assert.equal(rc.availableCount, 2);
+  assert.deepEqual(rc.items.map(c => c.id), ['c-soon', 'c-late']);
+
+  const res = parseCodexUsage({
+    plan_type: 'plus',
+    rate_limit: {
+      primary_window: {used_percent: 12, limit_window_seconds: 18000, reset_at: Math.floor((NOW + 7200e3) / 1000)},
+      secondary_window: {used_percent: 31, limit_window_seconds: 604800, reset_at: Math.floor((NOW + 86400e3) / 1000)},
+    },
+    rate_limit_reset_credits: {available_count: 2},
+  }, {now: NOW, resetCreditsRaw: creditsRaw});
+  assert.equal(res.source, 'api');
+  assert.equal(res.plan, 'Plus');
+  assert.deepEqual(res.windows.map(w => [w.id, w.usedPercent]), [['5h', 12], ['7d', 31]]);
+  assert.equal(res.resetCredits.availableCount, 2);
+  assert.equal(res.resetCredits.items.length, 2);
+  assert.equal(res.resetCredits.items[0].id, 'c-soon');
+});
+
+test('readCodexLimits queries WHAM API online and falls back to local logs on auth error', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'hb-ai-codex-api-'));
+  await mkdir(join(home, '.codex', 'sessions', '2026', '11', '30'), {recursive: true});
+  await writeFile(join(home, '.codex', 'auth.json'), JSON.stringify({
+    auth_mode: 'chatgpt',
+    tokens: {access_token: 'SECRET_CODEX_TOK', account_id: 'acct-123'},
+  }));
+  await writeFile(join(home, '.codex', 'sessions', '2026', '11', '30', 'rollout-2026-11-30T13-00-00.jsonl'), JSON.stringify({
+    timestamp: '2026-11-30T13:00:00Z',
+    type: 'event_msg',
+    payload: {type: 'token_count', rate_limits: {plan_type: 'plus', primary: {used_percent: 5, window_minutes: 300, resets_at: Math.floor((NOW + 3600e3) / 1000)}}},
+  }) + '\n');
+
+  const seenUrls = [];
+  const mockFetch = async (url, opts) => {
+    seenUrls.push([url, opts.headers['ChatGPT-Account-Id']]);
+    if (url.includes('rate-limit-reset-credits')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          available_count: 1,
+          credits: [{id: 'rc-1', status: 'available', title: 'Full reset (Weekly + 5 hr)', expires_at: '2026-12-01T21:57:30Z'}],
+        }),
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        plan_type: 'plus',
+        rate_limit: {
+          primary_window: {used_percent: 44, limit_window_seconds: 18000, reset_at: Math.floor((NOW + 7200e3) / 1000)},
+          secondary_window: {used_percent: 31, limit_window_seconds: 604800, reset_at: Math.floor((NOW + 86400e3) / 1000)},
+        },
+        rate_limit_reset_credits: {available_count: 1},
+      }),
+    };
+  };
+
+  const live = await readCodexLimits({home, fetchImpl: mockFetch, now: NOW});
+  assert.equal(live.source, 'api');
+  assert.equal(live.windows[0].usedPercent, 44);
+  assert.equal(live.resetCredits.availableCount, 1);
+  assert.equal(live.resetCredits.items[0].id, 'rc-1');
+  assert.equal(seenUrls.length, 2);
+  assert.equal(seenUrls[0][1], 'acct-123');
+
+  // 401 falls back cleanly to local session log.
+  const fallback = await readCodexLimits({home, fetchImpl: async () => ({ok: false, status: 401}), now: NOW});
+  assert.equal(fallback.source, 'local-log');
+  assert.equal(fallback.windows[0].usedPercent, 5);
+  assert.match(fallback.note, /expired/i);
 });
 
 test('parseAntigravityQuota converts remainingFraction, groups buckets, and sorts 5h before weekly', () => {

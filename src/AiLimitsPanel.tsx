@@ -1,23 +1,29 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {AlertTriangle, Clock, Flame, Gauge, History, RefreshCw} from 'lucide-react';
+import {AlertTriangle, Clock, Flame, Gauge, History, RefreshCw, RotateCcw} from 'lucide-react';
 import {AreaChart} from './components/charts';
 import {AGENT_META, Empty, Panel, Skeleton} from './components/panels';
 import {ago, clock, levelColor, until} from './lib/format';
-import type {AgentLimits, AiLimitsResponse, AiLimitWindow} from './lib/types';
+import type {AgentLimits, AiLimitsResponse, AiLimitWindow, AiResetCredits} from './lib/types';
 
 const pct = (v: number) => (Number.isInteger(v) ? `${v}%` : `${v.toFixed(1)}%`);
 
 const SOURCE_LABEL: Record<AgentLimits['source'], {text: string; tip: string}> = {
   api: {text: 'Live', tip: 'Read directly from the service usage API using your local login (read-only)'},
-  'local-log': {text: 'Local log', tip: 'Parsed locally from the latest Codex session log (no network call)'},
+  'local-log': {text: 'Local log', tip: 'Parsed locally from the latest Codex session log (fallback when online API is unavailable or disabled)'},
   cache: {text: 'Cached', tip: 'Showing the most recent cached reading because live lookup was unavailable'},
   none: {text: 'Unavailable', tip: 'No usage reading available yet'},
 };
 
 const SERIES_COLORS = ['var(--lime)', 'var(--sky)', 'var(--violet)', 'var(--pink)', 'var(--amber)'];
 
-function formatResetTooltip(resetsAt: number) {
-  return new Date(resetsAt).toLocaleString([], {weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'});
+function formatResetTooltip(t: number) {
+  return new Date(t).toLocaleString([], {weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'});
+}
+
+function formatShortDate(t: number, now: number) {
+  const diff = Math.abs(t - now);
+  if (diff < 20 * 3600000) return clock(t);
+  return new Date(t).toLocaleString([], {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'});
 }
 
 function formatHistoryTime(t: number, spanMs: number) {
@@ -55,12 +61,58 @@ function WindowRow({w, now}: {w: AiLimitWindow; now: number}) {
         ) : (
           <span className="dim">{pct(Math.max(0, Math.round((100 - used) * 10) / 10))} left</span>
         )}
-        {remainingMs != null && !isReset && w.resetsAt != null && (
-          <span className="ai-reset" title={`Resets ${formatResetTooltip(w.resetsAt)}`}>
-            <Clock size={11} /> {until(remainingMs)}
+        {w.resetsAt != null && (isReset ? (
+          <span className="ai-reset" title={`Reset ${formatResetTooltip(w.resetsAt)}`}>
+            <Clock size={11} /> reset {ago(Math.max(0, now - w.resetsAt))}
           </span>
-        )}
+        ) : remainingMs != null && (
+          <span className="ai-reset" title={`Resets ${formatResetTooltip(w.resetsAt)}`}>
+            <Clock size={11} /> {until(remainingMs)} · {formatShortDate(w.resetsAt, now)}
+          </span>
+        ))}
       </div>
+    </div>
+  );
+}
+
+function ResetCreditsBlock({credits, now}: {credits: AiResetCredits; now: number}) {
+  const items = credits.items || [];
+  const activeCount = items.length
+    ? items.filter(c => c.expiresAt == null || c.expiresAt > now).length
+    : credits.availableCount;
+  if (!activeCount && !items.length) return null;
+
+  return (
+    <div className="ai-resets">
+      <div className="ai-resets-head">
+        <span><RotateCcw size={12} /> Banked resets</span>
+        <strong className={`ai-resets-count${activeCount > 0 ? ' lime' : ' dim'}`}>
+          {activeCount} available
+        </strong>
+      </div>
+      {items.length > 0 && (
+        <ul className="ai-resets-list">
+          {items.map(c => {
+            const left = c.expiresAt != null ? c.expiresAt - now : null;
+            const expired = left != null && left <= 0;
+            const urgency = expired ? 'expired' : left != null && left <= 24 * 3600000 ? 'urgent' : left != null && left <= 72 * 3600000 ? 'soon' : 'normal';
+            const tip = [
+              c.grantedAt != null && `Granted ${formatResetTooltip(c.grantedAt)}`,
+              c.expiresAt != null && `${expired ? 'Expired' : 'Expires'} ${formatResetTooltip(c.expiresAt)}`,
+            ].filter(Boolean).join(' · ');
+            return (
+              <li key={c.id} className={`ai-reset-row ${urgency}`} title={tip || undefined}>
+                <span className="ai-reset-title">{c.title}</span>
+                <span className="ai-reset-exp mono">
+                  {c.expiresAt == null ? 'No expiry'
+                    : expired ? `Expired ${ago(Math.max(0, -left!))}`
+                    : `${until(left!)} · ${formatShortDate(c.expiresAt, now)}`}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }
@@ -117,6 +169,8 @@ function AgentLimitCard({a, now}: {a: AgentLimits; now: number}) {
       ) : (
         <div className="ai-limit-empty">{a.note || 'No usage data recorded yet.'}</div>
       )}
+
+      {a.resetCredits && <ResetCreditsBlock credits={a.resetCredits} now={now} />}
 
       {(a.extra || (a.available && a.note)) && (
         <div className="ai-limit-foot">

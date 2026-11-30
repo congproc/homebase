@@ -62,11 +62,16 @@ export type AiLimitWindow = {
   windowMinutes: number; usedPercent: number; resetsAt: number | null; reset?: boolean;
   level: 'ok' | 'warn' | 'critical'; forecast?: AiLimitForecast | null;
 };
+export type AiResetCredit = {
+  id: string; title: string; resetType?: string; status: string;
+  grantedAt: number | null; expiresAt: number | null;
+};
+export type AiResetCredits = {availableCount: number; items: AiResetCredit[]};
 export type AgentLimits = {
   agent: 'claude' | 'codex' | 'antigravity';
   available: boolean; source: 'api' | 'local-log' | 'cache' | 'none';
   plan: string | null; asOf: number | null; stale: boolean; level: 'ok' | 'warn' | 'critical';
-  windows: AiLimitWindow[]; extra?: string | null; note?: string | null;
+  windows: AiLimitWindow[]; extra?: string | null; resetCredits?: AiResetCredits | null; note?: string | null;
   history?: Record<string, AiLimitPoint[]>;
 };
 export type AiLimitsResponse = {enabled: boolean; updatedAt: number | null; warnAt: [number, number]; agents: AgentLimits[]};
