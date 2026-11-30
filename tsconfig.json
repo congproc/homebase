@@ -15,6 +15,6 @@
     "paths": {"@/*": ["./*"]},
     "types": ["node"]
   },
-  "include": ["app/**/*.ts", "app/**/*.tsx", "src/**/*.ts", "src/**/*.tsx", "components/**/*.tsx", "hooks/**/*.ts", "lib/**/*.ts", "vite.config.ts"],
+  "include": ["app/**/*.ts", "app/**/*.tsx", "src/**/*.ts", "src/**/*.tsx", "vite.config.ts"],
   "exclude": ["node_modules", "dist", "release"]
 }

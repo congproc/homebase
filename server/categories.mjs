@@ -1,10 +1,5 @@
-// What a path probably is, and how to get its space back. Rules match absolute paths and are checked in order,
-// so the protective ones (credentials, databases, container storage, the OS) win over the cleanup ones.
-// verdict: "safe" (regenerable or disposable), "review" (yours to judge), "keep" (deleting files directly breaks
-// something; use the hint instead). A category only describes; it never makes anything deletable by itself.
-
+// Path categorization rules for disk usage and cleanup hints.
 const P = String.raw;
-/** [id, label, verdict, path regex, hint] */
 const RULES = [
   ['credentials', 'Keys and credentials', 'keep', P`/\.(ssh|gnupg|password-store)(/|$)|\.(pem|key|kdbx)$`, 'Keys and secrets. Never delete without a backup.'],
   ['database', 'Database files', 'keep', P`^/var/lib/(mysql|mariadb|postgresql|mongodb|redis|influxdb)(/|$)|\.(sqlite3?|db)$`, 'Live database data. Use the database’s own tools to shrink or drop data.'],
@@ -35,14 +30,9 @@ export const CATEGORIES = Object.fromEntries(RULES.map(({id, label, verdict, hin
 export const SWAP = {id: 'swap', label: 'Swap file', verdict: 'keep', hint: 'Active swap. Turn it off (`sudo swapoff`) and remove it from /etc/fstab before deleting it.'};
 CATEGORIES.swap = {label: SWAP.label, verdict: SWAP.verdict, hint: SWAP.hint};
 
-/** Category id for an absolute path, or null. `swaps` is the set of active swap files from /proc/swaps. */
 export function categorize(path, swaps = new Set()) {
   if (swaps.has(path)) return 'swap';
   for (const r of RULES) if (r.re.test(path)) return r.id;
   return null;
 }
-
-/** /proc/swaps → absolute paths of swap files (partitions are not files in any tree). */
-export function parseSwaps(raw) {
-  return new Set(raw.split('\n').slice(1).map(l => l.split(/\s+/)).filter(f => f[1] === 'file').map(f => f[0].replace(/\\040/g, ' ')));
-}
+export const parseSwaps = raw => new Set(raw.split('\n').slice(1).map(l => l.split(/\s+/)).filter(f => f[1] === 'file').map(f => f[0].replace(/\\040/g, ' ')));

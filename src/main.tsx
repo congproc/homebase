@@ -1,7 +1,6 @@
 import React from 'react';
 import {createRoot} from 'react-dom/client';
 import Home from '../app/page';
-import '../app/globals.css';
 import '../app/homebase.css';
 
 /** Keeps one bad reading from blanking the whole dashboard; the next poll usually recovers. */

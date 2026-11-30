@@ -1,106 +1,108 @@
 #!/usr/bin/python3 -I
-"""Fixed-purpose, root-owned bridge for Homebase's nightly sleep policy, service control, SMART reads, desktop on/off,
-power profiles, password-confirmed reboot / power off, and three fixed disk cleanups (APT cache, journal size, disabled
-snap revisions)."""
-import fcntl
-import json
-import os
-import pathlib
-import re
-import stat
-import subprocess
-import sys
-import tempfile
-import time
+"""Root-owned bridge for Homebase sleep policy, service/desktop/machine control, SMART, power profiles, and disk cleanup."""
+import fcntl, json, os, pathlib, re, stat, subprocess, sys, tempfile, time
 
 CONFIG = pathlib.Path('/etc/homebase/power.json')
 DROPIN = pathlib.Path('/etc/systemd/system/server-night-sleep.timer.d/homebase.conf')
-# Root-only directory (not the world-writable /run/lock): other accounts can neither pre-create nor hold it.
 LOCK = pathlib.Path('/run/homebase-power.lock')
 OWNER_FILE = pathlib.Path('/etc/homebase/owner')
+DEFAULT = {'enabled': True, 'sleepTime': '00:30', 'wakeTime': '05:00', 'blockSsh': True, 'blockTmux': True, 'services': {}}
+UNIT = re.compile(r'(user|system):([A-Za-z0-9][A-Za-z0-9_.-]*\.service)\Z')
+TIME = re.compile(r'(?:[01]\d|2[0-3]):[0-5]\d\Z')
+SYSTEM_UNITS = pathlib.Path('/etc/systemd/system')
+SERVICE_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*\.service\Z')
+SERVICE_ACTIONS, DESKTOP_ACTIONS = ('start', 'stop', 'restart'), ('on', 'off')
+MACHINE_ACTIONS = {'reboot': 'reboot', 'poweroff': 'poweroff'}
+CHKPWD, MAX_PASSWORD = ('/usr/sbin/unix_chkpwd', '/sbin/unix_chkpwd'), 512
+DISK_NAME = re.compile(r'(sd[a-z]{1,3}|nvme\d{1,3}n\d{1,3}|vd[a-z]{1,3}|hd[a-z]|mmcblk\d{1,3})\Z')
+SMARTCTL, STANDBY = ('/usr/sbin/smartctl', '/usr/bin/smartctl'), 99
+ATA_KEEP = {5, 9, 12, 177, 187, 188, 194, 196, 197, 198, 199, 202, 231, 233, 241, 242}
+JOURNAL_SIZES = ('200M', '500M', '1G')
+SNAP_NAME, SNAP_REV = re.compile(r'[a-z0-9][a-z0-9-]{0,39}\Z'), re.compile(r'x?\d{1,10}\Z')
+PROFILES = ('eco', 'balanced', 'performance')
+PPD = {'eco': 'power-saver', 'balanced': 'balanced', 'performance': 'performance'}
+POWERPROFILESCTL, NVIDIA_SMI = '/usr/bin/powerprofilesctl', '/usr/bin/nvidia-smi'
+RAPL, RAPL_DEFAULTS, WATT = pathlib.Path('/sys/class/powercap/intel-rapl:0'), pathlib.Path('/run/homebase-rapl.json'), 1_000_000
+
 
 def owner():
-    """The account Homebase runs as, recorded by the installer (root-owned file)."""
     import pwd
     name = OWNER_FILE.read_text().strip()
     if not re.fullmatch(r'[a-z_][a-z0-9_-]{0,31}', name):
         raise ValueError('Invalid owner in ' + str(OWNER_FILE))
-    entry = pwd.getpwnam(name)
-    return entry.pw_name, entry.pw_uid
-DEFAULT = {'enabled': True, 'sleepTime': '00:30', 'wakeTime': '05:00', 'blockSsh': True, 'blockTmux': True, 'services': {}}
-UNIT = re.compile(r'(user|system):([A-Za-z0-9][A-Za-z0-9_.-]*\.service)\Z')
-TIME = re.compile(r'(?:[01]\d|2[0-3]):[0-5]\d\Z')
+    e = pwd.getpwnam(name)
+    return e.pw_name, e.pw_uid
+
 
 def validate(value):
     if not isinstance(value, dict) or set(value) != set(DEFAULT):
         raise ValueError('Unexpected settings fields')
-    for key in ('enabled', 'blockSsh', 'blockTmux'):
-        if type(value[key]) is not bool:
-            raise ValueError(key + ' must be a boolean')
-    for key in ('sleepTime', 'wakeTime'):
-        if not isinstance(value[key], str) or not TIME.fullmatch(value[key]):
-            raise ValueError('Use HH:MM for ' + key)
+    for k in ('enabled', 'blockSsh', 'blockTmux'):
+        if type(value[k]) is not bool:
+            raise ValueError(k + ' must be a boolean')
+    for k in ('sleepTime', 'wakeTime'):
+        if not isinstance(value[k], str) or not TIME.fullmatch(value[k]):
+            raise ValueError('Use HH:MM for ' + k)
     if value['sleepTime'] == value['wakeTime']:
         raise ValueError('Sleep and wake times must differ')
     if not isinstance(value['services'], dict) or len(value['services']) > 100:
         raise ValueError('Invalid service preferences')
-    for key, flag in value['services'].items():
-        if not UNIT.fullmatch(key) or type(flag) is not bool:
+    for k, flag in value['services'].items():
+        if not UNIT.fullmatch(k) or type(flag) is not bool:
             raise ValueError('Invalid service preference')
     return value
+
 
 def read_config():
     return validate(json.loads(CONFIG.read_text()))
 
+
 def run(args, check=True):
     return subprocess.run(args, text=True, capture_output=True, timeout=15, check=check)
 
+
 def systemctl(scope, *args):
-    if scope == 'user':
-        if os.geteuid() == 0:
-            user, uid = owner()
-            prefix = ['/usr/sbin/runuser', '-u', user, '--', '/usr/bin/env', f'XDG_RUNTIME_DIR=/run/user/{uid}', f'DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus', '/usr/bin/systemctl', '--user']
-        else:
-            prefix = ['/usr/bin/systemctl', '--user']
+    if scope == 'user' and os.geteuid() == 0:
+        user, uid = owner()
+        prefix = ['/usr/sbin/runuser', '-u', user, '--', '/usr/bin/env', f'XDG_RUNTIME_DIR=/run/user/{uid}', f'DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus', '/usr/bin/systemctl', '--user']
     else:
-        prefix = ['/usr/bin/systemctl']
+        prefix = ['/usr/bin/systemctl', '--user'] if scope == 'user' else ['/usr/bin/systemctl']
     return run(prefix + list(args), check=False)
 
+
 def service_blockers(config):
-    blockers = []
-    for key, selected in config['services'].items():
-        if not selected:
+    out = []
+    for key, sel in config['services'].items():
+        if not sel:
             continue
         scope, unit = UNIT.fullmatch(key).groups()
-        result = systemctl(scope, 'show', '--property=ActiveState', '--value', '--', unit)
-        state = result.stdout.strip()
-        if result.returncode or not state:
-            blockers.append(f'Unable to check selected service: {key}')
-        elif state in ('active', 'activating', 'reloading', 'deactivating'):
-            blockers.append(f'Service prevents sleep: {key} ({state})')
-    return blockers
+        r = systemctl(scope, 'show', '--property=ActiveState', '--value', '--', unit)
+        st = r.stdout.strip()
+        if r.returncode or not st:
+            out.append(f'Unable to check selected service: {key}')
+        elif st in ('active', 'activating', 'reloading', 'deactivating'):
+            out.append(f'Service prevents sleep: {key} ({st})')
+    return out
+
 
 def atomic_write(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(prefix='.homebase-', dir=path.parent)
     try:
         with os.fdopen(fd, 'w') as f:
-            f.write(text)
-            f.flush()
-            os.fsync(f.fileno())
+            f.write(text); f.flush(); os.fsync(f.fileno())
         os.chmod(name, 0o644)
         os.replace(name, path)
     finally:
         if os.path.exists(name):
             os.unlink(name)
 
+
 def acquire_lock(timeout=10.0):
-    """Exclusive apply lock: root-owned regular 0600 file, never a link, bounded wait."""
     fd = os.open(LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     st = os.fstat(fd)
     if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
-        os.close(fd)
-        raise ValueError('Unsafe lock file: ' + str(LOCK))
+        os.close(fd); raise ValueError('Unsafe lock file: ' + str(LOCK))
     deadline = time.monotonic() + timeout
     while True:
         try:
@@ -108,26 +110,25 @@ def acquire_lock(timeout=10.0):
             return os.fdopen(fd, 'r+')
         except BlockingIOError:
             if time.monotonic() > deadline:
-                os.close(fd)
-                raise ValueError('Another sleep-settings update is in progress; try again shortly')
+                os.close(fd); raise ValueError('Another sleep-settings update is in progress; try again shortly')
             time.sleep(0.2)
+
 
 def apply(config):
     validate(config)
     if os.geteuid() != 0:
         raise ValueError('Installation requires administrator privileges')
-    # Serialize dashboard saves. Never execute service names or user input as shell code.
     with acquire_lock():
-        previous = CONFIG.read_text() if CONFIG.exists() else None
+        prev = CONFIG.read_text() if CONFIG.exists() else None
         old_dropin = DROPIN.read_text() if DROPIN.exists() else None
-        old_enabled = systemctl('system', 'is-enabled', 'server-night-sleep.timer').stdout.strip() == 'enabled'
+        old_en = systemctl('system', 'is-enabled', 'server-night-sleep.timer').stdout.strip() == 'enabled'
         try:
-            for key, selected in config['services'].items():
-                if not selected:
+            for key, sel in config['services'].items():
+                if not sel:
                     continue
                 scope, unit = UNIT.fullmatch(key).groups()
-                result = systemctl(scope, 'show', '--property=LoadState', '--value', '--', unit)
-                if result.returncode or result.stdout.strip() not in ('loaded', 'masked'):
+                r = systemctl(scope, 'show', '--property=LoadState', '--value', '--', unit)
+                if r.returncode or r.stdout.strip() not in ('loaded', 'masked'):
                     raise ValueError('Unknown service: ' + key)
             atomic_write(CONFIG, json.dumps(config, indent=2) + '\n')
             atomic_write(DROPIN, f'[Timer]\nOnCalendar=\nOnCalendar=*-*-* {config["sleepTime"]}:00\n')
@@ -135,324 +136,198 @@ def apply(config):
             run(['/usr/bin/systemctl', 'enable' if config['enabled'] else 'disable', 'server-night-sleep.timer'])
             run(['/usr/bin/systemctl', 'restart' if config['enabled'] else 'stop', 'server-night-sleep.timer'])
         except Exception:
-            if previous is not None:
-                atomic_write(CONFIG, previous)
-            elif CONFIG.exists():
-                CONFIG.unlink()
-            if old_dropin is not None:
-                atomic_write(DROPIN, old_dropin)
-            elif DROPIN.exists():
-                DROPIN.unlink()
+            for p, old in ((CONFIG, prev), (DROPIN, old_dropin)):
+                if old is not None: atomic_write(p, old)
+                elif p.exists(): p.unlink()
             run(['/usr/bin/systemctl', 'daemon-reload'], check=False)
-            run(['/usr/bin/systemctl', 'enable' if old_enabled else 'disable', 'server-night-sleep.timer'], check=False)
-            run(['/usr/bin/systemctl', 'restart' if old_enabled else 'stop', 'server-night-sleep.timer'], check=False)
+            run(['/usr/bin/systemctl', 'enable' if old_en else 'disable', 'server-night-sleep.timer'], check=False)
+            run(['/usr/bin/systemctl', 'restart' if old_en else 'stop', 'server-night-sleep.timer'], check=False)
             raise
     return config
 
-SYSTEM_UNITS = pathlib.Path('/etc/systemd/system')
-SERVICE_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*\.service\Z')
-SERVICE_ACTIONS = ('start', 'stop', 'restart')
 
 def control_service(action, unit):
-    """Start/stop/restart one custom system service shown in Homebase."""
-    if action not in SERVICE_ACTIONS:
-        raise ValueError('Unsupported service action')
-    if not SERVICE_NAME.fullmatch(unit) or unit.startswith(('server-night-sleep', 'snap.')):
-        raise ValueError('Invalid service name')
-    # Only regular unit files placed directly in /etc/systemd/system (same set Homebase lists).
+    if action not in SERVICE_ACTIONS: raise ValueError('Unsupported service action')
+    if not SERVICE_NAME.fullmatch(unit) or unit.startswith(('server-night-sleep', 'snap.')): raise ValueError('Invalid service name')
     path = SYSTEM_UNITS / unit
-    if path.is_symlink() or not path.is_file():
-        raise ValueError('Only custom system services can be controlled')
-    if os.geteuid() != 0:
-        raise ValueError('Service control requires administrator privileges')
-    result = subprocess.run(['/usr/bin/systemctl', action, '--', unit], text=True, capture_output=True, timeout=40)
-    if result.returncode:
-        raise ValueError(result.stderr.strip() or f'systemctl {action} failed')
+    if path.is_symlink() or not path.is_file(): raise ValueError('Only custom system services can be controlled')
+    if os.geteuid() != 0: raise ValueError('Service control requires administrator privileges')
+    r = subprocess.run(['/usr/bin/systemctl', action, '--', unit], text=True, capture_output=True, timeout=40)
+    if r.returncode: raise ValueError(r.stderr.strip() or f'systemctl {action} failed')
     return 0
 
-DESKTOP_ACTIONS = ('on', 'off')
 
 def desktop(action):
-    """Turn the graphical desktop on or off, now and for future boots.
-
-    off: boot to multi-user.target and stop the display manager (signs out desktop sessions; SSH, Tailscale and
-         services keep running). on: boot to graphical.target and start it now."""
-    if action not in DESKTOP_ACTIONS:
-        raise ValueError('Unsupported desktop action')
-    if os.geteuid() != 0:
-        raise ValueError('Desktop control requires administrator privileges')
+    if action not in DESKTOP_ACTIONS: raise ValueError('Unsupported desktop action')
+    if os.geteuid() != 0: raise ValueError('Desktop control requires administrator privileges')
     dm = systemctl('system', 'show', '--property=LoadState', '--value', 'display-manager.service')
-    if dm.returncode or dm.stdout.strip() != 'loaded':
-        raise ValueError('No desktop (display manager) is installed on this machine')
+    if dm.returncode or dm.stdout.strip() != 'loaded': raise ValueError('No desktop (display manager) is installed on this machine')
     target, verb, unit = ('graphical.target', 'start', 'graphical.target') if action == 'on' else ('multi-user.target', 'stop', 'display-manager.service')
-    steps = [['/usr/bin/systemctl', 'set-default', target], ['/usr/bin/systemctl', verb, unit]]
-    for args in steps:
-        result = subprocess.run(args, text=True, capture_output=True, timeout=90)
-        if result.returncode:
-            raise ValueError(result.stderr.strip() or ' '.join(args[1:]) + ' failed')
+    for args in (['/usr/bin/systemctl', 'set-default', target], ['/usr/bin/systemctl', verb, unit]):
+        r = subprocess.run(args, text=True, capture_output=True, timeout=90)
+        if r.returncode: raise ValueError(r.stderr.strip() or ' '.join(args[1:]) + ' failed')
     return 0
 
-MACHINE_ACTIONS = {'reboot': 'reboot', 'poweroff': 'poweroff'}
-CHKPWD = ('/usr/sbin/unix_chkpwd', '/sbin/unix_chkpwd')
-MAX_PASSWORD = 512
 
 def owner_password_ok(password):
-    """Check the owner's own login password with PAM's unix_chkpwd (local /etc/shadow accounts)."""
     binary = next((b for b in CHKPWD if os.path.isfile(b)), None)
-    if not binary:
-        raise ValueError('Password check is unavailable (unix_chkpwd not found)')
+    if not binary: raise ValueError('Password check is unavailable (unix_chkpwd not found)')
     name, _ = owner()
-    result = subprocess.run([binary, name, 'nonull'], input=password.encode() + b'\0',
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
-    return result.returncode == 0
+    return subprocess.run([binary, name, 'nonull'], input=password.encode() + b'\0', stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20).returncode == 0
+
 
 def machine(action):
-    """Reboot or power off, only after the owner's password (read from stdin) checks out.
-
-    The sudo rule needs no password, so the helper itself insists on one: a compromised dashboard process
-    still cannot take the machine down without it. The shutdown starts a few seconds later so the request
-    that asked for it can still be answered."""
-    if action not in MACHINE_ACTIONS:
-        raise ValueError('Unsupported machine action')
-    if os.geteuid() != 0:
-        raise ValueError('Reboot and power off require administrator privileges')
+    if action not in MACHINE_ACTIONS: raise ValueError('Unsupported machine action')
+    if os.geteuid() != 0: raise ValueError('Reboot and power off require administrator privileges')
     raw = sys.stdin.buffer.read(MAX_PASSWORD + 1)
-    if not raw or len(raw) > MAX_PASSWORD or b'\0' in raw:
-        time.sleep(2)
-        raise ValueError('Incorrect password')
-    if not owner_password_ok(raw.decode('utf-8', 'surrogateescape')):
-        time.sleep(2)  # slow down guessing
-        raise ValueError('Incorrect password')
-    result = subprocess.run(['/usr/bin/systemd-run', '--quiet', '--on-active=3', '--timer-property=AccuracySec=100ms',
-                             '/usr/bin/systemctl', MACHINE_ACTIONS[action]], text=True, capture_output=True, timeout=20)
-    if result.returncode:
-        raise ValueError(result.stderr.strip() or f'Could not schedule {action}')
+    if not raw or len(raw) > MAX_PASSWORD or b'\0' in raw or not owner_password_ok(raw.decode('utf-8', 'surrogateescape')):
+        time.sleep(2); raise ValueError('Incorrect password')
+    r = subprocess.run(['/usr/bin/systemd-run', '--quiet', '--on-active=3', '--timer-property=AccuracySec=100ms', '/usr/bin/systemctl', MACHINE_ACTIONS[action]], text=True, capture_output=True, timeout=20)
+    if r.returncode: raise ValueError(r.stderr.strip() or f'Could not schedule {action}')
     return 0
 
-DISK_NAME = re.compile(r'(sd[a-z]{1,3}|nvme\d{1,3}n\d{1,3}|vd[a-z]{1,3}|hd[a-z]|mmcblk\d{1,3})\Z')
-SMARTCTL = ('/usr/sbin/smartctl', '/usr/bin/smartctl')
-STANDBY = 99
-ATA_KEEP = {5, 9, 12, 177, 187, 188, 194, 196, 197, 198, 199, 202, 231, 233, 241, 242}
 
 def smart_summary(data):
-    """The small, fixed subset of smartctl's JSON that Homebase shows."""
-    pick = lambda d, *keys: {k: d[k] for k in keys if isinstance(d, dict) and k in d}
-    out = {
-        'passed': data.get('smart_status', {}).get('passed'),
-        'temperature': data.get('temperature', {}).get('current'),
-        'powerOnHours': data.get('power_on_time', {}).get('hours'),
-        'powerCycles': data.get('power_cycle_count'),
-        'rotationRate': data.get('rotation_rate'),
-        'formFactor': data.get('form_factor', {}).get('name'),
-        'interfaceSpeed': data.get('interface_speed', {}).get('current', {}).get('string'),
-        'firmware': data.get('firmware_version'),
-    }
-    nvme = data.get('nvme_smart_health_information_log')
-    if isinstance(nvme, dict):
-        out['nvme'] = pick(nvme, 'critical_warning', 'percentage_used', 'available_spare', 'available_spare_threshold', 'media_errors',
-                           'num_err_log_entries', 'unsafe_shutdowns', 'data_units_read', 'data_units_written')
+    pick = lambda d, *ks: {k: d[k] for k in ks if isinstance(d, dict) and k in d}
+    out = {'passed': data.get('smart_status', {}).get('passed'), 'temperature': data.get('temperature', {}).get('current'),
+           'powerOnHours': data.get('power_on_time', {}).get('hours'), 'powerCycles': data.get('power_cycle_count'),
+           'rotationRate': data.get('rotation_rate'), 'formFactor': data.get('form_factor', {}).get('name'),
+           'interfaceSpeed': data.get('interface_speed', {}).get('current', {}).get('string'), 'firmware': data.get('firmware_version')}
+    if isinstance(data.get('nvme_smart_health_information_log'), dict):
+        out['nvme'] = pick(data['nvme_smart_health_information_log'], 'critical_warning', 'percentage_used', 'available_spare',
+                           'available_spare_threshold', 'media_errors', 'num_err_log_entries', 'unsafe_shutdowns', 'data_units_read', 'data_units_written')
     table = data.get('ata_smart_attributes', {}).get('table')
     if isinstance(table, list):
         out['ata'] = [{'id': a.get('id'), 'name': a.get('name'), 'value': a.get('value'), 'worst': a.get('worst'), 'thresh': a.get('thresh'),
-                       'raw': a.get('raw', {}).get('value'), 'failing': a.get('when_failed') or None}
-                      for a in table if isinstance(a, dict) and a.get('id') in ATA_KEEP]
+                       'raw': a.get('raw', {}).get('value'), 'failing': a.get('when_failed') or None} for a in table if isinstance(a, dict) and a.get('id') in ATA_KEEP]
     return {k: v for k, v in out.items() if v is not None}
 
+
 def smart(name):
-    """Read-only SMART health for one whole disk; never wakes a drive that is spun down."""
-    if not DISK_NAME.fullmatch(name) or not pathlib.Path('/sys/block', name).is_dir():
-        raise ValueError('Unknown disk')
+    if not DISK_NAME.fullmatch(name) or not pathlib.Path('/sys/block', name).is_dir(): raise ValueError('Unknown disk')
     tool = next((p for p in SMARTCTL if os.path.isfile(p)), None)
-    if tool is None:
-        return {'error': 'not-installed'}
-    if os.geteuid() != 0:
-        raise ValueError('SMART requires administrator privileges')
-    result = subprocess.run([tool, '--json', '-n', f'standby,{STANDBY}', '-i', '-H', '-A', '/dev/' + name], text=True, capture_output=True, timeout=30)
-    if result.returncode == STANDBY:
-        return {'standby': True}
-    try:
-        data = json.loads(result.stdout)
-    except ValueError:
-        return {'error': 'unreadable'}
-    # Bits 0-1: command line or device open failed. Other bits describe the drive and still carry data.
-    if result.returncode & 3:
-        messages = [m.get('string', '') for m in data.get('smartctl', {}).get('messages', []) if isinstance(m, dict)]
-        return {'error': (messages[0] if messages else 'smartctl failed')[:200]}
+    if tool is None: return {'error': 'not-installed'}
+    if os.geteuid() != 0: raise ValueError('SMART requires administrator privileges')
+    r = subprocess.run([tool, '--json', '-n', f'standby,{STANDBY}', '-i', '-H', '-A', '/dev/' + name], text=True, capture_output=True, timeout=30)
+    if r.returncode == STANDBY: return {'standby': True}
+    try: data = json.loads(r.stdout)
+    except ValueError: return {'error': 'unreadable'}
+    if r.returncode & 3:
+        msgs = [m.get('string', '') for m in data.get('smartctl', {}).get('messages', []) if isinstance(m, dict)]
+        return {'error': (msgs[0] if msgs else 'smartctl failed')[:200]}
     return smart_summary(data)
 
 
-# ---------- disk cleanup ----------
-# Only these three, each a package tool's own cleanup command with fixed arguments. Nothing here takes a path,
-# so the dashboard can never use it to delete an arbitrary file as root.
-JOURNAL_SIZES = ('200M', '500M', '1G')
-SNAP_NAME = re.compile(r'[a-z0-9][a-z0-9-]{0,39}\Z')
-SNAP_REV = re.compile(r'x?\d{1,10}\Z')
-
 def disabled_snaps(listing):
-    """`snap list --all` → [(name, revision)] for revisions marked disabled (kept only for rollback)."""
-    out = []
-    for line in listing.splitlines()[1:]:
-        f = line.split()
-        if len(f) >= 6 and 'disabled' in f[-1].split(',') and SNAP_NAME.fullmatch(f[0]) and SNAP_REV.fullmatch(f[2]):
-            out.append((f[0], f[2]))
-    return out
+    return [(f[0], f[2]) for line in listing.splitlines()[1:] for f in [line.split()]
+            if len(f) >= 6 and 'disabled' in f[-1].split(',') and SNAP_NAME.fullmatch(f[0]) and SNAP_REV.fullmatch(f[2])]
+
 
 def cleanup(kind, arg=None):
-    if kind == 'journal':
-        if arg not in JOURNAL_SIZES:
-            raise ValueError('Unsupported journal size')
-    elif kind not in ('apt', 'snaps') or arg is not None:
-        raise ValueError('Unsupported cleanup')
-    if os.geteuid() != 0:
-        raise ValueError('Cleanup requires administrator privileges')
+    if (kind == 'journal' and arg not in JOURNAL_SIZES) or (kind != 'journal' and (kind not in ('apt', 'snaps') or arg is not None)):
+        raise ValueError('Unsupported journal size' if kind == 'journal' else 'Unsupported cleanup')
+    if os.geteuid() != 0: raise ValueError('Cleanup requires administrator privileges')
     done = []
     if kind == 'apt':
         r = subprocess.run(['/usr/bin/apt-get', 'clean'], text=True, capture_output=True, timeout=120)
-        if r.returncode:
-            raise ValueError((r.stderr.strip() or 'apt-get clean failed')[-200:])
+        if r.returncode: raise ValueError((r.stderr.strip() or 'apt-get clean failed')[-200:])
         done.append('apt-get clean')
     elif kind == 'journal':
         r = subprocess.run(['/usr/bin/journalctl', '--vacuum-size=' + arg], text=True, capture_output=True, timeout=120)
-        if r.returncode:
-            raise ValueError((r.stderr.strip() or 'journalctl failed')[-200:])
+        if r.returncode: raise ValueError((r.stderr.strip() or 'journalctl failed')[-200:])
         lines = (r.stderr.strip() or r.stdout.strip()).splitlines()
         done.append(lines[-1][:200] if lines else 'journal vacuumed')
     else:
         listing = subprocess.run(['/usr/bin/snap', 'list', '--all'], text=True, capture_output=True, timeout=60)
-        if listing.returncode:
-            raise ValueError((listing.stderr.strip() or 'snap list failed')[-200:])
+        if listing.returncode: raise ValueError((listing.stderr.strip() or 'snap list failed')[-200:])
         for name, rev in disabled_snaps(listing.stdout):
             r = subprocess.run(['/usr/bin/snap', 'remove', name, '--revision', rev], text=True, capture_output=True, timeout=300)
             done.append(f'{name} revision {rev}' + ('' if r.returncode == 0 else ': ' + (r.stderr.strip() or 'failed')[-120:]))
     return {'cleanup': kind, 'done': done}
 
 
-# ---------- power profiles ----------
-# eco / balanced / performance: power-profiles-daemon profile (CPU energy preference), the CPU package power limits
-# (Intel RAPL PL1 sustained / PL2 burst) and the NVIDIA board power limit, derived from each machine's own
-# firmware and driver defaults, so nothing is ever set above what the hardware ships with.
-PROFILES = ('eco', 'balanced', 'performance')
-PPD = {'eco': 'power-saver', 'balanced': 'balanced', 'performance': 'performance'}
-POWERPROFILESCTL = '/usr/bin/powerprofilesctl'
-NVIDIA_SMI = '/usr/bin/nvidia-smi'
-RAPL = pathlib.Path('/sys/class/powercap/intel-rapl:0')
-# /run is emptied at boot, so the first profile change after boot records the firmware's untouched limits.
-RAPL_DEFAULTS = pathlib.Path('/run/homebase-rapl.json')
-WATT = 1_000_000  # RAPL works in microwatts
-
 def rapl_constraints():
-    """{'long_term': index, 'short_term': index} for the package domain."""
-    found = {}
-    for i in range(4):
-        name = RAPL / f'constraint_{i}_name'
-        if name.is_file():
-            found[name.read_text().strip()] = i
-    return {k: v for k, v in found.items() if k in ('long_term', 'short_term')}
+    return {k: i for i in range(4) if (RAPL / f'constraint_{i}_name').is_file()
+            for k in [(RAPL / f'constraint_{i}_name').read_text().strip()] if k in ('long_term', 'short_term')}
+
 
 def rapl_defaults():
-    if RAPL_DEFAULTS.is_file():
-        return json.loads(RAPL_DEFAULTS.read_text())
+    if RAPL_DEFAULTS.is_file(): return json.loads(RAPL_DEFAULTS.read_text())
     idx = rapl_constraints()
-    if 'long_term' not in idx:
-        return None
-    values = {k: int((RAPL / f'constraint_{i}_power_limit_uw').read_text()) for k, i in idx.items()}
-    if values.get('long_term', 0) <= 0:
-        return None
-    atomic_write(RAPL_DEFAULTS, json.dumps(values) + '\n')
-    return values
+    if 'long_term' not in idx: return None
+    vals = {k: int((RAPL / f'constraint_{i}_power_limit_uw').read_text()) for k, i in idx.items()}
+    if vals.get('long_term', 0) <= 0: return None
+    atomic_write(RAPL_DEFAULTS, json.dumps(vals) + '\n')
+    return vals
+
 
 def rapl_targets(profile, defaults):
-    """Microwatt limits for a profile. Eco holds sustained power near half the rated TDP and caps bursts at it."""
-    pl1 = defaults['long_term']
-    pl2 = defaults.get('short_term', pl1)
-    if profile == 'eco':
-        return {'long_term': max(15 * WATT, round(pl1 * 0.55 / WATT) * WATT), 'short_term': min(pl2, pl1)}
-    if profile == 'balanced':
-        return {'long_term': pl1, 'short_term': min(pl2, pl1 * 2)}
+    pl1, pl2 = defaults['long_term'], defaults.get('short_term', defaults['long_term'])
+    if profile == 'eco': return {'long_term': max(15 * WATT, round(pl1 * 0.55 / WATT) * WATT), 'short_term': min(pl2, pl1)}
+    if profile == 'balanced': return {'long_term': pl1, 'short_term': min(pl2, pl1 * 2)}
     return {'long_term': pl1, 'short_term': pl2}
 
+
 def gpu_target(profile, minimum, default):
-    if profile == 'eco':
-        return minimum
-    if profile == 'balanced':
-        return round((minimum + default) / 2)
-    return default
+    return minimum if profile == 'eco' else round((minimum + default) / 2) if profile == 'balanced' else default
+
 
 def set_profile(profile):
-    if profile not in PROFILES:
-        raise ValueError('Unknown power profile')
-    if os.geteuid() != 0:
-        raise ValueError('Power profiles require administrator privileges')
+    if profile not in PROFILES: raise ValueError('Unknown power profile')
+    if os.geteuid() != 0: raise ValueError('Power profiles require administrator privileges')
     applied, skipped = [], []
     with acquire_lock():
         if os.path.isfile(POWERPROFILESCTL):
             r = run([POWERPROFILESCTL, 'set', PPD[profile]], check=False)
-            if r.returncode and profile == 'performance':  # some machines offer no performance profile
-                r = run([POWERPROFILESCTL, 'set', 'balanced'], check=False)
+            if r.returncode and profile == 'performance': r = run([POWERPROFILESCTL, 'set', 'balanced'], check=False)
             (skipped if r.returncode else applied).append('cpu-profile' if not r.returncode else 'cpu-profile: ' + (r.stderr.strip() or 'failed')[:120])
         else:
             skipped.append('cpu-profile: power-profiles-daemon is not installed')
         defaults = rapl_defaults() if RAPL.is_dir() else None
         if defaults:
             idx = rapl_constraints()
-            for key, value in rapl_targets(profile, defaults).items():
-                if key in idx:
-                    (RAPL / f'constraint_{idx[key]}_power_limit_uw').write_text(str(value))
+            for k, v in rapl_targets(profile, defaults).items():
+                if k in idx: (RAPL / f'constraint_{idx[k]}_power_limit_uw').write_text(str(v))
             applied.append('cpu-power-limit')
         else:
             skipped.append('cpu-power-limit: no Intel RAPL package domain')
         if os.path.isfile(NVIDIA_SMI):
             q = run([NVIDIA_SMI, '--query-gpu=index,power.min_limit,power.default_limit', '--format=csv,noheader,nounits'], check=False)
-            for line in q.stdout.strip().splitlines() if not q.returncode else []:
+            for line in (q.stdout.strip().splitlines() if not q.returncode else []):
                 try:
-                    index, minimum, default = [part.strip() for part in line.split(',')]
-                    watts = gpu_target(profile, float(minimum), float(default))
+                    index, mn, df = [p.strip() for p in line.split(',')]
+                    watts = gpu_target(profile, float(mn), float(df))
                 except ValueError:
-                    continue  # [N/A]: this GPU has no adjustable limit
+                    continue
                 r = run([NVIDIA_SMI, '-i', str(int(index)), '-pl', f'{watts:.0f}'], check=False)
                 (skipped if r.returncode else applied).append(f'gpu{index}-power-limit' if not r.returncode else f'gpu{index}-power-limit: ' + (r.stdout.strip() or r.stderr.strip() or 'failed')[-120:])
     return {'profile': profile, 'applied': applied, 'skipped': skipped}
 
+
 def main():
-    if len(sys.argv) < 2:
-        raise ValueError('Missing operation')
-    command = sys.argv[1]
-    if command == 'apply' and len(sys.argv) == 2:
+    if len(sys.argv) < 2: raise ValueError('Missing operation')
+    cmd, n = sys.argv[1], len(sys.argv)
+    if cmd == 'apply' and n == 2:
         raw = sys.stdin.read(32769)
-        if len(raw) > 32768:
-            raise ValueError('Settings too large')
+        if len(raw) > 32768: raise ValueError('Settings too large')
         print(json.dumps(apply(validate(json.loads(raw)))))
-    elif command == 'validate' and len(sys.argv) == 2:
-        print(json.dumps(validate(json.load(sys.stdin))))
-    elif command == 'check-services' and len(sys.argv) == 2:
+    elif cmd == 'validate' and n == 2: print(json.dumps(validate(json.load(sys.stdin))))
+    elif cmd == 'check-services' and n == 2:
         blockers = service_blockers(read_config())
-        for reason in blockers:
-            print(reason)
+        for b in blockers: print(b)
         return 1 if blockers else 0
-    elif command == 'service' and len(sys.argv) == 4:
-        return control_service(sys.argv[2], sys.argv[3])
-    elif command == 'desktop' and len(sys.argv) == 3:
-        return desktop(sys.argv[2])
-    elif command == 'machine' and len(sys.argv) == 3:
-        return machine(sys.argv[2])
-    elif command == 'profile' and len(sys.argv) == 3:
-        print(json.dumps(set_profile(sys.argv[2])))
-    elif command == 'smart' and len(sys.argv) == 3:
-        print(json.dumps(smart(sys.argv[2])))
-    elif command == 'cleanup' and len(sys.argv) in (3, 4):
-        print(json.dumps(cleanup(sys.argv[2], sys.argv[3] if len(sys.argv) == 4 else None)))
-    elif command == 'wake-time' and len(sys.argv) == 2:
-        print(read_config()['wakeTime'])
-    elif command == 'flag' and len(sys.argv) == 3 and sys.argv[2] in ('blockSsh', 'blockTmux'):
-        return 0 if read_config()[sys.argv[2]] else 1
-    else:
-        raise ValueError('Unsupported operation')
+    elif cmd == 'service' and n == 4: return control_service(sys.argv[2], sys.argv[3])
+    elif cmd == 'desktop' and n == 3: return desktop(sys.argv[2])
+    elif cmd == 'machine' and n == 3: return machine(sys.argv[2])
+    elif cmd == 'profile' and n == 3: print(json.dumps(set_profile(sys.argv[2])))
+    elif cmd == 'smart' and n == 3: print(json.dumps(smart(sys.argv[2])))
+    elif cmd == 'cleanup' and n in (3, 4): print(json.dumps(cleanup(sys.argv[2], sys.argv[3] if n == 4 else None)))
+    elif cmd == 'wake-time' and n == 2: print(read_config()['wakeTime'])
+    elif cmd == 'flag' and n == 3 and sys.argv[2] in ('blockSsh', 'blockTmux'): return 0 if read_config()[sys.argv[2]] else 1
+    else: raise ValueError('Unsupported operation')
     return 0
 
+
 if __name__ == '__main__':
-    try:
-        sys.exit(main())
-    except Exception as error:
-        print(str(error), file=sys.stderr)
-        # An unreadable policy must not silently permit suspend.
-        sys.exit(2)
+    try: sys.exit(main())
+    except Exception as err: print(str(err), file=sys.stderr); sys.exit(2)

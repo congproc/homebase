@@ -1,29 +1,15 @@
-// Which optional parts of the dashboard apply to this machine. A feature is shown when it is detected
-// (tool installed, something configured, hardware present); "features": {"<id>": true|false} in the config
-// forces it on or off. Detection looks at installation, not momentary state, so a stopped Docker daemon or an
-// idle Ollama doesn't make a page vanish and reappear.
+// Optional dashboard feature detection and config overrides.
 import {AGENTS} from './agents.mjs';
 
 export const FEATURE_IDS = ['docker', 'tmux', 'ai', 'traffic', 'energy', 'gpu'];
+export const parseOverrides = v => v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([k, b]) => FEATURE_IDS.includes(k) && typeof b === 'boolean')) : {};
 
-/** Validated overrides from config: only known ids with boolean values. */
-export function parseOverrides(value) {
-  if (!value || typeof value !== 'object') return {};
-  return Object.fromEntries(Object.entries(value).filter(([k, v]) => FEATURE_IDS.includes(k) && typeof v === 'boolean'));
-}
+export const resolveFeatures = (detected, overrides = {}) => Object.fromEntries(FEATURE_IDS.map(id => {
+  const d = detected[id] || {detected: false, reason: 'Not detected'}, forced = typeof overrides[id] === 'boolean';
+  return [id, {on: forced ? overrides[id] : !!d.detected, detected: !!d.detected, forced, reason: d.reason}];
+}));
 
-/** Detection facts → {id: {on, detected, forced, reason}}. */
-export function resolveFeatures(detected, overrides = {}) {
-  return Object.fromEntries(FEATURE_IDS.map(id => {
-    const d = detected[id] || {detected: false, reason: 'Not detected'};
-    const forced = typeof overrides[id] === 'boolean';
-    return [id, {on: forced ? overrides[id] : !!d.detected, detected: !!d.detected, forced, reason: d.reason}];
-  }));
-}
-
-const list = names => names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
-
-/** Builds the detection facts from what the status collector already gathered. */
+const list = n => n.length > 1 ? `${n.slice(0, -1).join(', ')} and ${n.at(-1)}` : n[0];
 export function detectFeatures({which, containers, ollamaOnline, gpu, sites, plugHost}) {
   const ai = AGENTS.filter(a => a.bins.some(b => which[b]) || (a.name === 'ollama' && ollamaOnline)).map(a => a.label);
   const gpus = gpu?.available ? gpu.items || [] : [];
