@@ -9,5 +9,11 @@
     "logDir": "~/.local/state/homebase-sites",
     "controlFile": "~/.config/homebase/access-control.json",
     "sites": []
+  },
+  "aiLimits": {
+    "enabled": true,
+    "claudeApi": true,
+    "antigravityApi": true,
+    "warnAt": [80, 95]
   }
 }

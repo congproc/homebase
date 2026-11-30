@@ -59,6 +59,17 @@ const energy = {
 };
 if (file.energy?.tapo && !energy.tapo) console.error('Homebase: ignoring energy.tapo in config — it needs "host", "email" and "password"');
 
+const rawAiLimits = file.aiLimits && typeof file.aiLimits === 'object' ? file.aiLimits : {};
+const aiWarnAt = Array.isArray(rawAiLimits.warnAt) && rawAiLimits.warnAt.length === 2
+  && rawAiLimits.warnAt.every(n => typeof n === 'number' && n > 0 && n <= 100) && rawAiLimits.warnAt[0] < rawAiLimits.warnAt[1]
+  ? [rawAiLimits.warnAt[0], rawAiLimits.warnAt[1]] : [80, 95];
+const aiLimits = {
+  enabled: rawAiLimits.enabled !== false,
+  claudeApi: rawAiLimits.claudeApi !== false,
+  antigravityApi: rawAiLimits.antigravityApi !== false,
+  warnAt: aiWarnAt,
+};
+
 export const config = Object.freeze({
   port,
   configPath: CONFIG_PATH.startsWith(home + '/') ? '~' + CONFIG_PATH.slice(home.length) : CONFIG_PATH,
@@ -79,6 +90,8 @@ export const config = Object.freeze({
   /** In-app updates: check GitHub for a newer release (no data is sent besides the request itself). */
   updates: {check: file.updates?.check !== false},
   energy,
+  /** AI coding agent subscription limit tracking (Claude Code, Codex, Antigravity). */
+  aiLimits,
   /** Force optional dashboard features on or off: {"docker": false, "traffic": true, ...}. */
   features: parseOverrides(file.features),
   powerHelper: '/usr/local/sbin/homebase-power',

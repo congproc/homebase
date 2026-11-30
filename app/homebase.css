@@ -1576,3 +1576,72 @@ h1 { font-size: 28px; font-weight: 600; letter-spacing: -.8px; line-height: 1.2;
   .sb-name { max-width: none; flex: 0 1 auto; min-width: 0; }
   .selection-bar .spacer { flex: 1 1 0; min-width: 0; }
 }
+
+/* ============ AI usage limits ============ */
+.ai-limits-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 0 20px 20px; }
+.ai-limits-grid.count-1 { grid-template-columns: minmax(0, 1fr); }
+.ai-limits-grid.count-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ai-limit-card {
+  display: flex; flex-direction: column; gap: 14px;
+  border: 1px solid var(--line-soft); border-radius: 10px; padding: 16px;
+  background: var(--surface-2); transition: border-color .2s;
+}
+.ai-limit-card.level-warn { border-color: rgba(229, 187, 123, .28); }
+.ai-limit-card.level-critical { border-color: rgba(239, 143, 125, .36); }
+.ai-limit-head { display: flex; align-items: center; gap: 11px; }
+.ai-limit-head .status { align-self: flex-start; flex-shrink: 0; }
+.ai-limit-title { flex: 1; min-width: 0; }
+.ai-limit-title h3 { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; margin: 0; flex-wrap: wrap; }
+.ai-limit-title p { font-size: 11.5px; color: var(--text-3); margin: 2px 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ai-plan {
+  font-size: 10.5px; font-weight: 500; color: var(--text-2);
+  background: var(--surface-3); border: 1px solid var(--line);
+  border-radius: 5px; padding: 1px 6px; line-height: 1.4;
+}
+.ai-src { color: var(--text-2); }
+.ai-src.stale { color: var(--amber); }
+.ai-limit-body { display: flex; flex-direction: column; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line-soft); }
+.ai-limit-body.grouped { gap: 14px; }
+.ai-limit-group { display: flex; flex-direction: column; gap: 10px; }
+.ai-limit-body.grouped .ai-limit-group + .ai-limit-group { padding-top: 12px; border-top: 1px dashed var(--line-soft); }
+.ai-group-head { display: flex; flex-direction: column; gap: 1px; }
+.ai-group-head span { font-size: 12px; font-weight: 600; color: var(--text-2); }
+.ai-group-head small { font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ai-win-list { display: flex; flex-direction: column; gap: 11px; }
+.ai-win { display: flex; flex-direction: column; gap: 5px; }
+.ai-win-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12.5px; }
+.ai-win-label { color: var(--text-2); font-weight: 500; }
+.ai-win-right { display: inline-flex; align-items: center; gap: 8px; }
+.ai-win-right strong { font-size: 12.5px; font-weight: 600; }
+.ai-burn {
+  display: inline-flex; align-items: center; gap: 3px;
+  font-size: 11px; font-family: var(--mono); color: var(--amber);
+  background: var(--amber-bg); padding: 1px 6px; border-radius: 99px;
+}
+.ai-win .meter { margin-top: 0; }
+.ai-win-sub { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 11px; color: var(--text-3); }
+.ai-reset { display: inline-flex; align-items: center; gap: 3px; font-family: var(--mono); font-size: 11px; color: var(--text-3); }
+.ai-limit-empty { padding: 14px 0 4px; border-top: 1px solid var(--line-soft); font-size: 12.5px; color: var(--text-3); }
+.ai-limit-foot {
+  margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line-soft);
+  display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: var(--text-3);
+}
+.ai-extra { color: var(--text-2); }
+.ai-note { display: inline-flex; align-items: center; gap: 5px; color: var(--amber); }
+.ai-history { margin: -4px 20px 18px; border-top: 1px solid var(--line-soft); padding-top: 12px; }
+.ai-history summary {
+  cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12.5px; color: var(--text-2); list-style: none; user-select: none;
+}
+.ai-history summary::-webkit-details-marker { display: none; }
+.ai-history summary:hover { color: var(--text); }
+.ai-history-body { margin-top: 12px; display: flex; flex-direction: column; gap: 10px; }
+.ai-history-tabs { align-self: flex-start; }
+@media (max-width: 1100px) {
+  .ai-limits-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 720px) {
+  .ai-limits-grid, .ai-limits-grid.count-2 { grid-template-columns: 1fr; padding: 0 12px 12px; }
+  .ai-limit-card { padding: 14px; }
+  .ai-history { margin: 0 12px 14px; }
+}

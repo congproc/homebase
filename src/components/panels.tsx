@@ -187,6 +187,16 @@ export function HealthPanel({d, error, go}: {d: Status | null; error: string; go
         return <button className="health-row link" onClick={() => go('ai')}><span>Coding agents</span>
           <span className={live.length ? 'lime' : 'dim'}>{live.length ? `${live.length} running` : 'None running'}</span></button>;
       })()}
+      {on('ai') && !!d?.aiLimits?.length && (() => {
+        const hot = d.aiLimits.filter(a => a.level !== 'ok');
+        const crit = hot.some(a => a.level === 'critical');
+        const peak = [...d.aiLimits].sort((a, b) => b.maxPercent - a.maxPercent)[0];
+        return <button className="health-row link" onClick={() => go('ai')}><span>AI usage limits</span>
+          <span className={crit ? 'red' : hot.length ? 'amber' : 'lime'}>
+            {hot.length ? `${hot.length} ${crit ? 'near/at limit' : 'high'} · ${agentTitle(peak.agent)} ${Math.round(peak.maxPercent)}%`
+              : `OK · peak ${Math.round(peak.maxPercent)}%`}
+          </span></button>;
+      })()}
       {ollama && <button className="health-row link" onClick={() => go('ai')}><span>Ollama API</span><span className={d?.ollamaOnline ? 'lime' : 'dim'}>{d?.ollamaOnline ? `Connected · ${d.models.length} loaded` : 'Unavailable'}</span></button>}
     </Panel>
   );

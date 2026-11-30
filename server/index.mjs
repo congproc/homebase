@@ -10,7 +10,8 @@ import {getEnergy,readEnergy,startEnergyLog} from './energy.mjs';
 import {detectFeatures,resolveFeatures} from './features.mjs';
 import {VERSION,applyUpdate,checkForUpdate,startUpdateChecks,updateAvailable,updateStatus} from './update.mjs';
 import {tmuxNew,tmuxKill,serviceAction,startAgent,stopAgent,SESSION_NAME} from './actions.mjs';
-import {LAUNCHABLE,agentSnapshot,locateTools} from './agents.mjs';
+import {LAUNCHABLE,agentSnapshot,locateTools,AGENTS,agentBinary} from './agents.mjs';
+import {createAiLimits} from './ai-limits.mjs';
 import {getPowerProfile,savePowerProfile,startPowerProfiles} from './powerprofile.mjs';
 import {getAdvice} from './advisor.mjs';
 import {getMachine,machineAction,verifyOwnPassword} from './machine.mjs';
@@ -47,6 +48,8 @@ const usage=createUsage({record,trashDays:config.storage.trashDays,verifyPasswor
 const cleanup=createCleanup({record});
 // Free space per filesystem, sampled hourly in the background: levels, forecast and the Storage badge.
 const space=createSpace({targets:()=>usage.targets()});space.start();
+// Subscription usage limits for coding agents (Claude Code, Codex, Antigravity), sampled every 5 min.
+const aiLimits=createAiLimits({config:config.aiLimits,installedAgents:async()=>{const tools=await locateTools(TOOLS);return AGENTS.filter(a=>agentBinary(a,tools)).map(a=>a.name);}});aiLimits.start();
 process.on('exit',()=>usage.stopAll());
 // Interpreters and runtimes all look alike in `ps` (node shows as "MainThread"); name them by the script they run.
 const GENERIC=new Set(['MainThread','node','python','python3','bun','deno','java','ruby','perl']);
@@ -129,7 +132,8 @@ const server=http.createServer(async(req,res)=>{
  if(req.method==='GET'&&url.pathname==='/api/machine')return send(res,200,await getMachine());
  if(req.method==='GET'&&url.pathname==='/api/alerts'){await checkAlerts();return send(res,200,await getAlerts());}
  if(req.method==='GET'&&url.pathname==='/api/traffic')return send(res,200,await getTraffic(url.searchParams.get('site')||undefined,url.searchParams.get('range')||undefined));
- if(req.method==='GET'&&url.pathname==='/api/status')return send(res,200,{...snapshot,space:space.status().map(({mount,percent,level,forecast})=>({mount,percent,level,daysLeft:forecast?.daysLeft??null})),token,version:VERSION,updateAvailable:updateAvailable(),alertsUnread:await unreadAlerts().catch(()=>0)});
+ if(req.method==='GET'&&url.pathname==='/api/ai/limits')return send(res,200,await aiLimits.get({refresh:url.searchParams.get('refresh')==='1'}));
+ if(req.method==='GET'&&url.pathname==='/api/status')return send(res,200,{...snapshot,space:space.status().map(({mount,percent,level,forecast})=>({mount,percent,level,daysLeft:forecast?.daysLeft??null})),aiLimits:aiLimits.status(),token,version:VERSION,updateAvailable:updateAvailable(),alertsUnread:await unreadAlerts().catch(()=>0)});
  if(req.method==='GET'&&url.pathname==='/api/update')return send(res,200,await updateStatus());
  if(req.method==='GET'&&url.pathname==='/api/storage'){
   const list=await usage.list(),levels=space.status();

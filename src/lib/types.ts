@@ -55,6 +55,27 @@ export type Container = {ID: string; Names: string; Image: string; State: string
 export type Session = {name: string; windows: number; attached: number; created: number};
 export type Proc = {pid: number; name: string; cpu: number; memory: number; elapsed: number};
 export type Agent = {name: string; installed?: boolean; processes?: Proc[]};
+export type AiLimitPoint = {at: number; usedPercent: number; resetsAt: number | null};
+export type AiLimitForecast = {perHour: number; hitAt: number; willHitBeforeReset: boolean};
+export type AiLimitWindow = {
+  id: string; label: string; group?: string; groupNote?: string;
+  windowMinutes: number; usedPercent: number; resetsAt: number | null; reset?: boolean;
+  level: 'ok' | 'warn' | 'critical'; forecast?: AiLimitForecast | null;
+};
+export type AgentLimits = {
+  agent: 'claude' | 'codex' | 'antigravity';
+  available: boolean; source: 'api' | 'local-log' | 'cache' | 'none';
+  plan: string | null; asOf: number | null; stale: boolean; level: 'ok' | 'warn' | 'critical';
+  windows: AiLimitWindow[]; extra?: string | null; note?: string | null;
+  history?: Record<string, AiLimitPoint[]>;
+};
+export type AiLimitsResponse = {enabled: boolean; updatedAt: number | null; warnAt: [number, number]; agents: AgentLimits[]};
+export type AiLimitSummary = {
+  agent: 'claude' | 'codex' | 'antigravity';
+  level: 'ok' | 'warn' | 'critical'; maxPercent: number;
+  topWindow: {id: string; label: string; group: string | null; usedPercent: number; resetsAt: number | null} | null;
+  stale: boolean;
+};
 export type Model = {name: string; size: number; size_vram: number};
 export type SleepInfo = {awake: number; asleep: number; bootAt: number; count: number; periods: {from: number; to: number}[]};
 export type Status = {
@@ -90,6 +111,8 @@ export type Status = {
   alertsUnread?: number;
   /** Free space per filesystem (server/space.mjs): level from how full it is and how soon it fills. */
   space?: {mount: string; percent: number; level: 'ok' | 'warn' | 'critical'; daysLeft: number | null}[];
+  /** Coding agent subscription limit summary (server/ai-limits.mjs) for badges and Overview health. */
+  aiLimits?: AiLimitSummary[];
 };
 
 export type FeatureId = 'docker' | 'tmux' | 'ai' | 'traffic' | 'energy' | 'gpu';

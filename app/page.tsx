@@ -15,6 +15,7 @@ import FeaturesPanel from '../src/FeaturesPanel';
 import TrafficPanel from '../src/TrafficPanel';
 import UpdatePanel from '../src/UpdatePanel';
 import StoragePanel from '../src/StoragePanel';
+import AiLimitsPanel from '../src/AiLimitsPanel';
 import MachinePower from '../src/MachinePower';
 import {registerMonitoringTool} from '../src/webmcp';
 import {LogoMark, useStatusFavicon} from '../src/components/logo';
@@ -198,7 +199,12 @@ function Home() {
   const stale = d ? now - d.at : 0;
   // Badges only for things that need attention; plain counts live on the pages themselves.
   const low = (d?.space || []).filter(s => s.level !== 'ok');
-  const counts: Partial<Record<PageName, number>> = {...(d?.alertsUnread ? {Traffic: d.alertsUnread} : {}), ...(low.length ? {Storage: low.length} : {})};
+  const aiHot = (d?.aiLimits || []).filter(a => a.level !== 'ok');
+  const counts: Partial<Record<PageName, number>> = {
+    ...(d?.alertsUnread ? {Traffic: d.alertsUnread} : {}),
+    ...(low.length ? {Storage: low.length} : {}),
+    ...(aiHot.length ? {'AI & terminals': aiHot.length} : {}),
+  };
   useStatusFavicon(h.level);
   const unread = d?.alertsUnread || 0;
   useEffect(() => { document.title = `${unread ? `(${unread}) ` : ''}${page} · Homebase`; }, [page, unread]);
@@ -224,6 +230,26 @@ function Home() {
     lastSpace.current = new Map(d.space.map(s => [s.mount, s.level]));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- spaceKey captures what matters in d.space
   }, [spaceKey, setPage]);
+  // AI usage limits: a toast when a service escalates (ok → warn → critical), not on every poll.
+  const aiKey = (d?.aiLimits || []).map(a => `${a.agent}=${a.level}`).join(',');
+  const lastAi = useRef<Map<string, string> | null>(null);
+  useEffect(() => {
+    if (!d?.aiLimits?.length) return;
+    const rank = {ok: 0, warn: 1, critical: 2} as const;
+    const before = lastAi.current;
+    for (const a of d.aiLimits) {
+      const prev = before?.get(a.agent) as keyof typeof rank | undefined;
+      if (before && rank[a.level] > rank[prev ?? 'ok']) {
+        const win = a.topWindow ? `${a.topWindow.group ? `${a.topWindow.group} · ` : ''}${a.topWindow.label}` : 'limit';
+        toast.warning(`${agentTitle(a.agent)} ${win} at ${Math.round(a.maxPercent)}%`, {
+          description: a.maxPercent >= 100 ? 'Subscription limit reached for this window.' : 'Approaching the subscription limit for this window.',
+          action: {label: 'View', onClick: () => setPage('AI & terminals')},
+        });
+      }
+    }
+    lastAi.current = new Map(d.aiLimits.map(a => [a.agent, a.level]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- aiKey captures what matters in d.aiLimits
+  }, [aiKey, setPage]);
 
   const containersPanel = (full?: boolean) => <ContainersPanel d={d} busy={busy} pending={pending} full={full} go={full ? undefined : () => setPage('services/containers')}
     onAction={(id, act) => action('docker', id, act, containers.find(c => c.ID === id)?.Names)} onConfirm={async (c, act) => {
@@ -269,7 +295,7 @@ function Home() {
                 <SidebarMenuItem key={n}>
                   <NavButton active={page === n} onClick={() => setPage(n)}>
                     <Icon size={17} /><span>{n}</span>
-                    {counts[n] ? <em className={n === 'Traffic' || n === 'Storage' ? 'alert' : undefined}>{counts[n]}</em> : i < 10 ? <kbd className="nav-key">{(i + 1) % 10}</kbd> : null}
+                    {counts[n] ? <em className={n === 'Traffic' || n === 'Storage' || n === 'AI & terminals' ? 'alert' : undefined}>{counts[n]}</em> : i < 10 ? <kbd className="nav-key">{(i + 1) % 10}</kbd> : null}
                   </NavButton>
                 </SidebarMenuItem>
               ))}
@@ -354,6 +380,7 @@ function Home() {
           {page === 'Services' && (tab === 'containers' ? containersPanel(true) : <PowerPanel mode="services" token={d?.token} />)}
           {page === 'AI & terminals' && <>
             {has('ai') && <AiPanel d={d} detailed busy={busy} pending={pending} onAgent={agentAction} />}
+            {has('ai') && <AiLimitsPanel now={now} />}
             {has('ai') && !!d?.models.length && <ModelsPanel d={d} />}
             {has('tmux') && tmuxPanel(true)}
           </>}

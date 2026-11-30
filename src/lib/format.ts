@@ -26,6 +26,18 @@ export const ago = (ms: number) => {
   return `${Math.floor(s / 86400)}d ago`;
 };
 
+/** Future countdown: "4h 36m", "6d 23h", "12m", "< 1m". */
+export const until = (ms: number) => {
+  if (ms <= 0) return 'now';
+  const m = Math.floor(ms / 60000);
+  if (m < 1) return '< 1m';
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return m % 60 ? `${h}h ${m % 60}m` : `${h}h`;
+  const d = Math.floor(h / 24);
+  return h % 24 ? `${d}d ${h % 24}h` : `${d}d`;
+};
+
 /** Like `ago`, but readable for old dates: "45d ago", then "7 months ago", then "32 years ago". */
 export const since = (ms: number) => {
   const days = ms / 86400000;
