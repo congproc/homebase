@@ -22,23 +22,64 @@ export function forecast(points, {available, now = Date.now()} = {}) {
 }
 export const levelOf = ({percent, daysLeft}) => percent >= LEVELS.criticalPercent || (daysLeft != null && daysLeft <= LEVELS.criticalDays) ? 'critical' : percent >= LEVELS.warnPercent || (daysLeft != null && daysLeft <= LEVELS.warnDays) ? 'warn' : 'ok';
 
-export async function deletedOpen({proc = '/proc', devs} = {}) {
-  const items = []; let hidden = 0;
-  for (const pid of (await readdir(proc).catch(() => [])).filter(p => /^\d+$/.test(p))) {
-    let fds; try { fds = await readdir(path.join(proc, pid, 'fd')); } catch (e) { if (e.code === 'EACCES') hidden++; continue; }
-    for (const fd of fds) {
-      const link = await readlink(path.join(proc, pid, 'fd', fd)).catch(() => null);
-      if (!link?.endsWith(' (deleted)') || !link.startsWith('/') || link.startsWith('/memfd:')) continue;
-      const st = await stat(path.join(proc, pid, 'fd', fd)).catch(() => null);
-      if (!st?.isFile() || (devs && !devs.has(st.dev)) || !(st.blocks * 512)) continue;
-      const comm = (await readFile(path.join(proc, pid, 'comm'), 'utf8').catch(() => '?')).trim();
-      if (!items.some(i => i.pid === Number(pid) && i.ino === st.ino && i.dev === st.dev)) items.push({pid: Number(pid), name: comm, path: link.slice(0, -10), bytes: st.blocks * 512, dev: st.dev, ino: st.ino});
-    }
+let delCache = {at: 0, raw: null};
+export function invalidateDeletedOpenCache() {
+  delCache = {at: 0, raw: null};
+}
+
+async function scanDeletedOpen(proc) {
+  const pids = (await readdir(proc).catch(() => [])).filter(p => /^\d+$/.test(p));
+  const raw = []; let hidden = 0;
+  for (let i = 0; i < pids.length; i += 32) {
+    await Promise.all(pids.slice(i, i + 32).map(async pid => {
+      const fdDir = path.join(proc, pid, 'fd');
+      let fds; try { fds = await readdir(fdDir); } catch (e) { if (e.code === 'EACCES') hidden++; return; }
+      if (!fds.length) return;
+      const links = await Promise.all(fds.map(fd => readlink(path.join(fdDir, fd)).catch(() => null)));
+      const hits = [];
+      for (let j = 0; j < fds.length; j++) {
+        const l = links[j];
+        if (l && l.endsWith(' (deleted)') && l.startsWith('/') && !l.startsWith('/memfd:')) hits.push([fds[j], l]);
+      }
+      if (!hits.length) return;
+      const [commRaw, stats] = await Promise.all([
+        readFile(path.join(proc, pid, 'comm'), 'utf8').catch(() => '?'),
+        Promise.all(hits.map(([fd]) => stat(path.join(fdDir, fd)).catch(() => null))),
+      ]);
+      const comm = commRaw.trim() || '?';
+      for (let j = 0; j < hits.length; j++) {
+        const st = stats[j];
+        if (!st?.isFile() || !(st.blocks * 512)) continue;
+        raw.push({pid: Number(pid), name: comm, path: hits[j][1].slice(0, -10), bytes: st.blocks * 512, dev: st.dev, ino: st.ino});
+      }
+    }));
+  }
+  return {raw, hidden};
+}
+
+async function deletedOpenSnapshot(proc) {
+  const useCache = proc === '/proc';
+  const previous = delCache;
+  if (useCache && previous.raw && Date.now() - previous.at < 2000) return previous.raw;
+  const snap = await scanDeletedOpen(proc);
+  if (useCache && delCache === previous) delCache = {at: Date.now(), raw: snap};
+  return snap;
+}
+
+function deletedOpenResult(snap, devs) {
+  const items = [];
+  for (const r of snap.raw) {
+    if (devs && !devs.has(r.dev)) continue;
+    if (!items.some(i => i.pid === r.pid && i.ino === r.ino && i.dev === r.dev)) items.push(r);
   }
   const unique = new Map();
   for (const i of items) unique.set(`${i.dev}:${i.ino}`, Math.max(unique.get(`${i.dev}:${i.ino}`) || 0, i.bytes));
   items.sort((a, b) => b.bytes - a.bytes);
-  return {items: items.slice(0, 30).map(({dev: _d, ino: _i, ...i}) => i), total: [...unique.values()].reduce((a, b) => a + b, 0), hidden};
+  return {items: items.slice(0, 30).map(({dev: _d, ino: _i, ...i}) => i), total: [...unique.values()].reduce((a, b) => a + b, 0), hidden: snap.hidden};
+}
+
+export async function deletedOpen({proc = '/proc', devs} = {}) {
+  return deletedOpenResult(await deletedOpenSnapshot(proc), devs);
 }
 
 export function createSpace({targets, file = path.join(os.homedir(), '.local/state/homebase/storage/space-history.json'), every = 3600000, proc = '/proc'} = {}) {
@@ -61,6 +102,9 @@ export function createSpace({targets, file = path.join(os.homedir(), '.local/sta
     sample, status: () => [...current.values()],
     start() { if (!timer) { sample().catch(() => {}); timer = setInterval(() => sample().catch(() => {}), every); timer.unref(); } },
     async history(mount) { await load(); return history[mount] || []; },
-    async deletedOpen(mount) { const st = await stat(mount).catch(() => null); return deletedOpen({proc, devs: st ? new Set([st.dev]) : undefined}); },
+    async deletedOpen(mount) {
+      const [snap, st] = await Promise.all([deletedOpenSnapshot(proc), stat(mount).catch(() => null)]);
+      return deletedOpenResult(snap, st ? new Set([st.dev]) : undefined);
+    },
   };
 }

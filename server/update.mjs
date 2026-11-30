@@ -37,21 +37,24 @@ export const checkForUpdate = (force = false) => !force && Date.now() - checkedA
 
 async function rootIntegration() {
   if (!existsSync('/usr/local/sbin/homebase-power')) return {installed: false, outdated: []};
-  const outdated = [];
-  for (const [src, dest] of ROOT_FILES) {
+  const checks = await Promise.all(ROOT_FILES.map(async ([src, dest]) => {
     const [a, b] = await Promise.all([readFile(path.join(ROOT, 'system', src)).catch(() => null), readFile(dest).catch(() => null)]);
-    if (a && (!b || !a.equals(b))) outdated.push(src);
-  }
-  return {installed: true, outdated, command: config.setupCommand};
+    return a && (!b || !a.equals(b)) ? src : null;
+  }));
+  return {installed: true, outdated: checks.filter(Boolean), command: config.setupCommand};
 }
 const logTail = async () => (await readFile(LOG, 'utf8').catch(() => '')).replace(ANSI, '').trim().split('\n').slice(-15).join('\n');
 const git = args => exec('git', ['-C', ROOT, ...args], {timeout: 10000}).then(r => r.stdout.trim());
 async function gitBlocker() {
   try {
-    if (await git(['status', '--porcelain', '--untracked-files=no'])) return 'This checkout has uncommitted changes. Commit or stash them, then update.';
-    await git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']).catch(() => { throw Error('no-upstream'); });
+    const [status, upstream] = await Promise.all([
+      git(['status', '--porcelain', '--untracked-files=no']),
+      git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']).catch(() => null),
+    ]);
+    if (status) return 'This checkout has uncommitted changes. Commit or stash them, then update.';
+    if (upstream === null) return 'This checkout’s branch has no upstream to pull from.';
     return null;
-  } catch (e) { return e.message === 'no-upstream' ? 'This checkout’s branch has no upstream to pull from.' : e.code === 'ENOENT' ? 'git is not installed.' : 'This copy is not a git checkout; reinstall it from a release.'; }
+  } catch (e) { return e.code === 'ENOENT' ? 'git is not installed.' : 'This copy is not a git checkout; reinstall it from a release.'; }
 }
 export const updateAvailable = () => !!latest && compareVersions(latest.version, VERSION) > 0 && !!latest.tarball && !!latest.checksum;
 
@@ -62,11 +65,16 @@ export async function updateStatus() {
     else if (exit) job = {...job, state: 'done'};
     else if (Date.now() - job.at > 300000) job = {...job, state: 'failed', error: 'The update did not finish within 5 minutes.'};
   }
+  const [blocked, rootInt, log] = await Promise.all([
+    SOURCE_CHECKOUT ? gitBlocker() : null,
+    rootIntegration(),
+    job && (job.state === 'failed' || job.state === 'installing') ? logTail() : undefined,
+  ]);
   return {
     current: VERSION, instance: INSTANCE, repo: REPO, sourceCheckout: SOURCE_CHECKOUT, method: SOURCE_CHECKOUT ? 'git' : 'release', autoCheck: config.updates.check,
-    blocked: SOURCE_CHECKOUT ? await gitBlocker() : null, latest: latest && {version: latest.version, name: latest.name, notes: latest.notes, url: latest.url, publishedAt: latest.publishedAt},
+    blocked, latest: latest && {version: latest.version, name: latest.name, notes: latest.notes, url: latest.url, publishedAt: latest.publishedAt},
     available: updateAvailable(), checkedAt: checkedAt || null, error: checkError,
-    job: job && {...job, log: job.state === 'failed' || job.state === 'installing' ? await logTail() : undefined}, rootIntegration: await rootIntegration(),
+    job: job && {...job, log}, rootIntegration: rootInt,
   };
 }
 

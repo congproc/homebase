@@ -3,7 +3,7 @@ import {AlertTriangle, ArrowUpRight, BarChart3, Box, Check, Copy, Download, Gaug
 import {toast} from 'sonner';
 import {Dialog, DialogContent, DialogDescription, DialogTitle, useConfirm} from './components/ui';
 import {Panel, Pill, Skeleton} from './components/panels';
-import {ago, apiPost, copyText} from './lib/format';
+import {ago, apiPost, copyText, getCached, setCached} from './lib/format';
 import type {FeatureId, Features} from './lib/types';
 
 /* ---------- FeaturesPanel ---------- */
@@ -38,12 +38,12 @@ const MCOPY: Record<MAction, {title: string; verb: string; busy: string}> = {
   poweroff: {title: 'Power off the server?', verb: 'Power off', busy: 'Powering off…'},
 };
 export function MachinePower({token, hostname, user}: {token?: string; hostname?: string; user?: string}) {
-  const [m, setM] = useState<Machine | null>(null);
+  const [m, setM] = useState<Machine | null>(() => getCached<Machine>('/api/machine'));
   const [action, setAction] = useState<MAction | null>(null);
   const [password, setPassword] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const opener = useRef<HTMLButtonElement | null>(null), input = useRef<HTMLInputElement>(null);
   useEffect(() => { if (error && !busy) input.current?.focus(); }, [error, busy]);
-  useEffect(() => { let live = true; fetch('/api/machine').then(r => r.ok ? r.json() : null).then(v => { if (live && v) setM(v as Machine); }).catch(() => {}); return () => { live = false; }; }, []);
+  useEffect(() => { let live = true; fetch('/api/machine').then(r => r.ok ? r.json() : null).then(v => { if (live && v) setM(setCached('/api/machine', v as Machine)); }).catch(() => {}); return () => { live = false; }; }, []);
   if (!m) return null;
   const open = (a: MAction, e: React.MouseEvent<HTMLButtonElement>) => { opener.current = e.currentTarget; setAction(a); setPassword(''); setError(''); };
   const close = () => { if (!busy) { setAction(null); setPassword(''); } };
@@ -86,12 +86,12 @@ type UpdateState = {
 };
 export function UpdatePanel({token, now, autoStart = 0}: {token?: string; now: number; autoStart?: number}) {
   const ask = useConfirm();
-  const [u, setU] = useState<UpdateState | null>(null), [busy, setBusy] = useState<'check' | 'apply' | null>(null), [waitingFor, setWaitingFor] = useState<string | null>(null);
+  const [u, setU] = useState<UpdateState | null>(() => getCached<UpdateState>('/api/update')), [busy, setBusy] = useState<'check' | 'apply' | null>(null), [waitingFor, setWaitingFor] = useState<string | null>(null);
   const startedFrom = useRef<string | null>(null), handled = useRef(0);
   const load = useCallback(async () => {
     try {
       const r = await fetch('/api/update', {signal: AbortSignal.timeout(8000)}); if (!r.ok) return;
-      const j: UpdateState = await r.json(); setU(j);
+      const j = setCached('/api/update', await r.json() as UpdateState); setU(j);
       if (!startedFrom.current && (j.job?.state === 'installing' || j.job?.state === 'downloading')) { startedFrom.current = j.instance; setWaitingFor(j.job.version); }
       if (startedFrom.current && j.instance !== startedFrom.current) { toast.success(`Updated to Homebase ${j.current}`); setTimeout(() => window.location.reload(), 800); }
       if (j.job?.state === 'failed' && startedFrom.current) { startedFrom.current = null; setWaitingFor(null); }

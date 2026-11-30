@@ -1,4 +1,4 @@
-import {useMemo, useState} from 'react';
+import {memo, useMemo, useState} from 'react';
 import {
   Activity, AlertTriangle, ArrowDown, ArrowUp, ArrowUpDown, Box, Check, ChevronRight, Clock, Cpu, ExternalLink, Gauge,
   HardDrive, Layers, MemoryStick, Network, Play, Plug, Plus, Power, RefreshCw, Search, Square, Terminal, Trash2, WifiOff, X,
@@ -23,7 +23,7 @@ export const Pill = ({on, children}: {on: boolean; children: React.ReactNode}) =
 export const Skeleton = ({h = 16, w = '100%'}: {h?: number; w?: number | string}) => <span className="skeleton" style={{height: h, width: w}} />;
 
 /* ---------- overview: stats ---------- */
-export function StatCards({d, go}: {d: Status | null; go?: (page: string) => void}) {
+export const StatCards = memo(function StatCards({d, go}: {d: Status | null; go?: (page: string) => void}) {
   const hist = d?.history || [], times = hist.map(p => p.at);
   const gpu = d?.gpu?.available && featureOn(d.features, 'gpu') ? d.gpu.items : [];
   const power = !!d?.energy?.configured && featureOn(d.features, 'energy');
@@ -79,11 +79,11 @@ export function StatCards({d, go}: {d: Status | null; go?: (page: string) => voi
       })()}
     </div>
   );
-}
+});
 
 /* ---------- activity & health ---------- */
 const METRICS = {cpu: 'CPU', memory: 'Memory', network: 'Network', gpu: 'GPU'} as const;
-export function ActivityPanel({d}: {d: Status | null}) {
+export const ActivityPanel = memo(function ActivityPanel({d}: {d: Status | null}) {
   const [chosen, setMetric] = useState<keyof typeof METRICS>('cpu');
   const hasGpu = !!d?.gpu?.available, metric = chosen === 'gpu' && !hasGpu ? 'cpu' : chosen;
   const tabs = (Object.keys(METRICS) as (keyof typeof METRICS)[]).filter(m => m !== 'gpu' || hasGpu);
@@ -103,9 +103,9 @@ export function ActivityPanel({d}: {d: Status | null}) {
     </div>
     <AreaChart series={series} times={times} max={metric === 'network' ? undefined : 100} floor={1024} format={fmt} />
   </Panel>;
-}
+});
 
-export function HealthPanel({d, error, go}: {d: Status | null; error: string; go: (p: string) => void}) {
+export const HealthPanel = memo(function HealthPanel({d, error, go}: {d: Status | null; error: string; go: (p: string) => void}) {
   const h = health(d, error), cs = d?.containers.items || [], running = cs.filter(c => c.State === 'running').length;
   const on = (f: 'docker' | 'tmux' | 'ai') => featureOn(d?.features, f);
   const ollama = on('ai') && (!d || d.ollamaOnline || d.agents.some(a => a.name === 'ollama' && a.installed));
@@ -129,7 +129,7 @@ export function HealthPanel({d, error, go}: {d: Status | null; error: string; go
     })()}
     {ollama && <button className="health-row link" onClick={() => go('ai')}><span>Ollama API</span><span className={d?.ollamaOnline ? 'lime' : 'dim'}>{d?.ollamaOnline ? `Connected · ${d.models.length} loaded` : 'Unavailable'}</span></button>}
   </Panel>;
-}
+});
 
 /* ---------- containers & tmux ---------- */
 const SearchBox = ({value, onChange, placeholder}: {value: string; onChange: (v: string) => void; placeholder: string}) => (
@@ -137,7 +137,7 @@ const SearchBox = ({value, onChange, placeholder}: {value: string; onChange: (v:
     {value && <button type="button" aria-label="Clear filter" onClick={() => onChange('')}><X size={13} /></button>}</label>
 );
 
-export function ContainersPanel({d, busy, pending, onAction, onConfirm, full, go}: {
+export const ContainersPanel = memo(function ContainersPanel({d, busy, pending, onAction, onConfirm, full, go}: {
   d: Status | null; busy: boolean; pending?: string | null; full?: boolean; go?: () => void;
   onAction: (id: string, act: string) => void; onConfirm: (c: Container, act: 'stop' | 'restart') => void;
 }) {
@@ -161,9 +161,9 @@ export function ContainersPanel({d, busy, pending, onAction, onConfirm, full, go
             </div></TableCell>
           </TableRow>)}</TableBody></Table>}
   </Panel>;
-}
+});
 
-export function TmuxPanel({d, now, busy, pending, onOpen, onCreate, onKill, go}: {d: Status | null; now: number; busy: boolean; pending?: string | null; onOpen: (name: string) => void; onCreate: () => void; onKill: (name: string) => void; go?: () => void}) {
+export const TmuxPanel = memo(function TmuxPanel({d, now, busy, pending, onOpen, onCreate, onKill, go}: {d: Status | null; now: number; busy: boolean; pending?: string | null; onOpen: (name: string) => void; onCreate: () => void; onKill: (name: string) => void; go?: () => void}) {
   const sessions = d?.sessions.items || [];
   return <Panel title="Tmux sessions" sub={`${sessions.length} persistent ${sessions.length === 1 ? 'workspace' : 'workspaces'}`} action={go && <ViewAll onClick={go} />}>
     <div className="session-list">
@@ -182,7 +182,7 @@ export function TmuxPanel({d, now, busy, pending, onOpen, onCreate, onKill, go}:
       <button className="add-session" onClick={onCreate}><Plus size={15} /> New session</button>
     </div>
   </Panel>;
-}
+});
 
 /* ---------- AI, GPU, Models, Host, Processes, Events ---------- */
 type AgentMeta = {title: string; cls: string; icon: React.ReactNode; tagline: string; install?: string; installUrl?: string; service?: boolean};
@@ -198,7 +198,7 @@ const InstallHint = ({meta, label}: {meta: AgentMeta; label?: boolean}) =>
   meta.install ? <SetupCommand hint={label ? meta.title : undefined} command={meta.install} small msg="Install command copied" />
   : meta.installUrl ? <div className="setup-command">{label && <span className="control-hint">{meta.title}</span>}<a className="install-link" href={meta.installUrl} target="_blank" rel="noreferrer noopener">{meta.installUrl.replace(/^https:\/\//, '')} <ExternalLink size={12} /></a></div> : null;
 
-export function AiPanel({d, detailed, busy, pending, onAgent}: {d: Status | null; detailed?: boolean; busy: boolean; pending?: string | null; onAgent: AgentAction}) {
+export const AiPanel = memo(function AiPanel({d, detailed, busy, pending, onAgent}: {d: Status | null; detailed?: boolean; busy: boolean; pending?: string | null; onAgent: AgentAction}) {
   const all = d?.agents || Object.keys(AGENT_META).map(name => ({name}) as Agent);
   const isMissing = (a: Agent) => !!d && a.installed === false && !a.processes?.length && !(AGENT_META[a.name]?.service && d.ollamaOnline);
   const agents = all.filter(a => !isMissing(a)), absent = all.filter(isMissing);
@@ -233,10 +233,10 @@ export function AiPanel({d, detailed, busy, pending, onAgent}: {d: Status | null
     {detailed && absent.length > 0 && <details className="agents-absent"><summary>Not installed on this machine: {absent.map(a => agentTitle(a.name)).join(', ')}</summary>
       {absent.map(a => AGENT_META[a.name] && <InstallHint key={a.name} meta={AGENT_META[a.name]} label />)}</details>}
   </Panel>;
-}
+});
 
 const VENDORS = {nvidia: 'NVIDIA', amd: 'AMD', intel: 'Intel'} as const;
-export function GpuPanel({d}: {d: Status | null}) {
+export const GpuPanel = memo(function GpuPanel({d}: {d: Status | null}) {
   if (!d?.gpu?.available || !featureOn(d.features, 'gpu')) return null;
   return <>{d.gpu.items.map(g => {
     const hist = g.history || [], times = hist.map(p => p.at), tempL = levelFor(g.temperature ?? 0, 80, 88);
@@ -268,7 +268,7 @@ export function GpuPanel({d}: {d: Status | null}) {
       </div>
     </Panel>;
   })}</>;
-}
+});
 
 export const ModelsPanel = ({d}: {d: Status | null}) => (
   <Panel title="Loaded models" sub="Models currently resident in Ollama memory">
@@ -294,7 +294,7 @@ export function HostDetails({d, uptime}: {d: Status | null; uptime: number}) {
 }
 
 type SortKey = 'name' | 'pid' | 'cpu' | 'memory' | 'elapsed';
-export function ProcessesPanel({d}: {d: Status | null}) {
+export const ProcessesPanel = memo(function ProcessesPanel({d}: {d: Status | null}) {
   const [sort, setSort] = useState<{key: SortKey; desc: boolean}>({key: 'cpu', desc: true}), [q, setQ] = useState('');
   const rows = useMemo(() => (d?.processes || []).filter(p => !q || p.name.toLowerCase().includes(q.toLowerCase()) || String(p.pid).includes(q)).sort((a, b) => {
     const x = a[sort.key], y = b[sort.key], c = typeof x === 'string' ? x.localeCompare(y as string) : (x as number) - (y as number);
@@ -318,12 +318,12 @@ export function ProcessesPanel({d}: {d: Status | null}) {
             <TableCell className="num mono dim hide-sm">{elapsed(p.elapsed)}</TableCell>
           </TableRow>)}</TableBody></Table>}
   </Panel>;
-}
+});
 
-export const EventsPanel = ({d, now}: {d: Status | null; now: number}) => {
+export const EventsPanel = memo(function EventsPanel({d, now}: {d: Status | null; now: number}) {
   const ev = (d?.events || []).filter(e => !/^Polling (paused|resumed)/.test(e.message)).slice(0, 6);
   return <Panel title="Recent activity" sub="Actions taken through this dashboard since the agent started">
     {ev.length ? <ol className="timeline">{ev.map((e, i) => <li key={e.at + e.message + i}><i /><span>{e.message}</span><small title={new Date(e.at).toLocaleString()}>{ago(now - e.at)} · {clock(e.at)}</small></li>)}</ol>
       : <Empty icon={Activity} title="Nothing yet">Container and session actions will be listed here.</Empty>}
   </Panel>;
-};
+});

@@ -24,13 +24,17 @@ export async function openBy(target, {proc = '/proc'} = {}) {
   let hidden = 0;
   await Promise.all((await readdir(proc).catch(() => [])).filter(p => /^\d+$/.test(p)).map(async pid => {
     let fds; try { fds = await readdir(join(proc, pid, 'fd')); } catch (e) { if (e.code === 'EACCES') hidden++; return; }
+    const [links, cwd] = await Promise.all([
+      Promise.all(fds.map(fd => readlink(join(proc, pid, 'fd', fd)).catch(() => null))),
+      readlink(join(proc, pid, 'cwd')).catch(() => null),
+    ]);
     let files = 0, deleted = 0;
-    for (const fd of fds) {
-      const link = await readlink(join(proc, pid, 'fd', fd)).catch(() => null); if (!link?.startsWith('/')) continue;
+    for (const link of links) {
+      if (!link?.startsWith('/')) continue;
       const gone = link.endsWith(' (deleted)'), p = gone ? link.slice(0, -10) : link;
       if (under(p)) { files++; if (gone) deleted++; }
     }
-    const cwd = await readlink(join(proc, pid, 'cwd')).catch(() => null), inside = !!cwd && under(cwd);
+    const inside = !!cwd && under(cwd);
     if (!files && !inside) return;
     let name = (await readFile(join(proc, pid, 'comm'), 'utf8').catch(() => '?')).trim();
     if (/^(MainThread|node|python3?|bun|deno|java|ruby|perl)$/.test(name)) {

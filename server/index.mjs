@@ -25,16 +25,21 @@ import {readFile, stat, statfs} from 'node:fs/promises';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {resolve, extname} from 'node:path';
-import {randomBytes, timingSafeEqual} from 'node:crypto';
+import {createHash, randomBytes, timingSafeEqual} from 'node:crypto';
+import {gzipSync} from 'node:zlib';
 
 const exec = promisify(execFile), token = randomBytes(32).toString('hex'), TOOLS = ['docker', 'tmux'];
 const run = async (bin, args = []) => { try { return {ok: true, output: (await exec(bin, args, {timeout: 6000, maxBuffer: 2 * 1024 * 1024})).stdout.trim()}; } catch (e) { return {ok: false, output: '', error: e.code === 'ENOENT' ? 'Not installed' : e.stderr?.trim() || e.message}; } };
-let previous = os.cpus(), history = [], snapshot, collecting = null, sleepCache = {at: 0, periods: []}, lastViewed = 0;
-const events = [], record = message => { events.unshift({message, at: Date.now()}); events.splice(30); };
+const HOSTNAME = os.hostname(), USERNAME = os.userInfo().username, PLATFORM = `${os.type()} ${os.release()}`, TOTAL_MEM = os.totalmem();
+let previous = os.cpus(), history = [], snapshot, collecting = null, sleepCache = {at: 0, asleep: -1, periods: []}, lastViewed = 0, ollamaCheck = {at: 0, online: false};
+let eventsRev = 0;
+const events = [], record = message => { events.unshift({message, at: Date.now()}); events.splice(30); eventsRev++; };
 record('Local monitoring started');
 
-async function sleepPeriods() {
-  if (Date.now() - sleepCache.at < 60000) return sleepCache.periods;
+async function sleepPeriods(asleep) {
+  const now = Date.now();
+  if (sleepCache.at > 0 && Math.abs(asleep - sleepCache.asleep) < 2 && now - sleepCache.at < 300000) return sleepCache.periods;
+  if (now - sleepCache.at < 60000) return sleepCache.periods;
   const r = await run('journalctl', ['-b', '-k', '--no-pager', '-o', 'short-unix', '--grep', 'PM: suspend (entry|exit)']);
   const periods = []; let open = null;
   for (const line of r.output.split('\n')) {
@@ -42,7 +47,7 @@ async function sleepPeriods() {
     if (!t) continue;
     if (line.includes('suspend entry')) open = t; else if (line.includes('suspend exit') && open) { periods.push({from: open, to: t}); open = null; }
   }
-  return (sleepCache = {at: Date.now(), periods}).periods;
+  return (sleepCache = {at: Date.now(), asleep, periods}).periods;
 }
 
 const usage = createUsage({record, trashDays: config.storage.trashDays, verifyPassword: verifyOwnPassword, protect: protectedPaths({root: ROOT})});
@@ -78,39 +83,103 @@ async function collectSnapshot(){
   now.forEach((c, i) => { const p = previous[i] || c; idle += c.times.idle - p.times.idle; for (const k in c.times) total += c.times[k] - p.times[k]; });
   previous = now;
   const cpu = total ? Math.round((1 - idle / total) * 1000) / 10 : 0, tools = await locateTools(TOOLS);
-  const [docker, tmux, ps, disk, models, net, mem, gpu, disks, energy] = await Promise.all([
+  const boottime = os.uptime(), monotonic = Number(process.hrtime.bigint()) / 1e9, asleep = Math.max(0, boottime - monotonic);
+  const checkOllama = !!tools.ollama || ollamaCheck.online || Date.now() - ollamaCheck.at >= 30000;
+  const [docker, tmux, ps, disk, models, net, mem, gpu, disks, energy, periods] = await Promise.all([
     readDocker(tools.docker), tools.tmux ? run(tools.tmux, ['list-sessions', '-F', '#{session_windows}|#{session_attached}|#{session_created}|#{session_name}']) : {ok: false, output: '', error: 'Not installed'},
     run('ps', ['-eo', 'pid,pcpu,pmem,etimes,comm', '--sort=-pcpu']), statfs('/').then(diskFromStatfs).catch(() => null),
-    fetch('http://127.0.0.1:11434/api/ps', {signal: AbortSignal.timeout(2500)}).then(r => r.ok ? r.json() : Promise.reject()).catch(() => null),
+    checkOllama ? fetch('http://127.0.0.1:11434/api/ps', {signal: AbortSignal.timeout(2500)}).then(r => r.ok ? r.json() : Promise.reject()).then(v => { ollamaCheck = {at: Date.now(), online: true}; return v; }, () => { ollamaCheck = {at: Date.now(), online: false}; return null; }) : null,
     readFile('/proc/net/dev', 'utf8').catch(() => ''), readFile('/proc/meminfo', 'utf8').catch(() => ''),
     readGpus(), readDisks().catch(e => ({available: false, error: e.message, items: []})), readEnergy(),
+    sleepPeriods(asleep).catch(() => []),
   ]);
   const processes = ps.output.split('\n').slice(1).map(s => { const [pid, c, m, e, ...n] = s.trim().split(/\s+/); return {pid: Number(pid), name: n.join(' '), cpu: Number(c) || 0, memory: Number(m) || 0, elapsed: Number(e) || 0}; }).filter(p => Number.isInteger(p.pid) && p.name);
   const available = Number(mem.match(/MemAvailable:\s+(\d+)/)?.[1] || os.freemem() / 1024) * 1024;
-  const memory = {used: os.totalmem() - available, total: os.totalmem(), percent: Math.round((1 - available / os.totalmem()) * 100)};
+  const memory = {used: TOTAL_MEM - available, total: TOTAL_MEM, percent: Math.round((1 - available / TOTAL_MEM) * 100)};
   const network = net.split('\n').slice(2).filter(l => !l.trim().startsWith('lo:')).reduce((a, l) => { const v = l.split(':')[1]?.trim().split(/\s+/); if (v) { a.rx += Number(v[0]); a.tx += Number(v[8]); } return a; }, {rx: 0, tx: 0});
   const t = Date.now(), last = history.at(-1), old = last && t - last.at <= 30000 ? last : undefined;
   const point = {at: t, cpu, memory: memory.percent, rx: network.rx, tx: network.tx, download: old ? Math.max(0, (network.rx - old.rx) / ((t - old.at) / 1000)) : 0, upload: old ? Math.max(0, (network.tx - old.tx) / ((t - old.at) / 1000)) : 0, ...(gpu.items[0] ? {gpu: gpu.items[0].utilization, vram: gpu.items[0].memory?.percent ?? null} : {}), ...(energy.configured ? {power: energy.available ? energy.watts : null} : {})};
   history.push(point); history = history.filter(p => t - p.at <= 900000).slice(-180);
-  const boottime = os.uptime(), monotonic = Number(process.hrtime.bigint()) / 1e9, periods = await sleepPeriods().catch(() => []);
-  snapshot = {at: t, sleep: {awake: monotonic, asleep: Math.max(0, boottime - monotonic), bootAt: t - boottime * 1000, count: periods.length, periods: periods.slice(-14)},
-    hostname: os.hostname(), user: os.userInfo().username, platform: `${os.type()} ${os.release()}`, cpuModel: now[0]?.model, cores: now.length, cpu, memory, disk, uptime: boottime, load: os.loadavg(), network: point, history,
+  const topProcs = await Promise.all(processes.slice(0, 12).map(describe));
+  snapshot = {at: t, sleep: {awake: monotonic, asleep, bootAt: t - boottime * 1000, count: periods.length, periods: periods.slice(-14)},
+    hostname: HOSTNAME, user: USERNAME, platform: PLATFORM, cpuModel: now[0]?.model, cores: now.length, cpu, memory, disk, uptime: boottime, load: os.loadavg(), network: point, history,
     interfaces: Object.entries(os.networkInterfaces()).flatMap(([name, list]) => (list || []).filter(a => !a.internal && a.family === 'IPv4').map(a => ({name, address: a.address}))),
     containers: {available: docker.ok, error: docker.error, items: docker.output ? docker.output.split('\n').map(l => JSON.parse(l)) : []},
     sessions: {available: tmux.ok || tmux.error?.includes('no server running') || tmux.error?.includes('No such file'), error: tmux.error, items: tmux.output ? tmux.output.split('\n').map(l => { const [w, a, c, ...rest] = l.split('|'); return {name: rest.join('|'), windows: Number(w), attached: Number(a), created: Number(c)}; }).filter(s => s.name) : []},
-    agents: agentSnapshot(processes, tools), models: models?.models || [], ollamaOnline: !!models, processes: await Promise.all(processes.slice(0, 12).map(describe)), gpu, disks: {...disks, setupCommand: config.setupCommand}, energy, events};
+    agents: agentSnapshot(processes, tools), models: models?.models || [], ollamaOnline: !!models, processes: topProcs, gpu, disks: {...disks, setupCommand: config.setupCommand}, energy, events};
   snapshot.features = resolveFeatures(detectFeatures({which: Object.fromEntries(Object.entries(tools).map(([n, p]) => [n, !!p])), containers: snapshot.containers, ollamaOnline: !!models, gpu, sites: config.traffic.sites.length, plugHost: config.energy.tapo?.host}), config.features);
 }
 
-await checkAlerts(); setInterval(() => { checkAlerts(); }, 20000).unref();
+checkAlerts().catch(() => {}); setInterval(() => { checkAlerts(); }, 20000).unref();
 startUpdateChecks(); startEnergyLog(); startPowerProfiles();
-await collect(); setInterval(() => { if (Date.now() - lastViewed <= 20000) collect().catch(() => {}); }, 5000).unref();
-const markViewed = async () => { lastViewed = Date.now(); if (Date.now() - (snapshot?.at || 0) > 6000) await collect().catch(() => {}); };
+collect().catch(() => {}); setInterval(() => { if (Date.now() - lastViewed <= 20000) collect().catch(() => {}); }, 5000).unref();
+// Fresh-enough snapshots are refreshed in the background; after an idle spell (polling stopped) wait so the first view isn't stale.
+const markViewed = async () => {
+  lastViewed = Date.now();
+  if (!snapshot) return;
+  const age = Date.now() - snapshot.at;
+  if (age > 20000) await collect().catch(() => {}); else if (age > 6000) collect().catch(() => {});
+};
 
 const SECURITY_HEADERS = {'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Resource-Policy': 'same-origin',
   'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; manifest-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'"};
 const MIME = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.json': 'application/json', '.woff2': 'font/woff2'};
-const send = (res, status, data) => { res.writeHead(status, {...SECURITY_HEADERS, 'Content-Type': 'application/json', 'Cache-Control': 'no-store'}); res.end(JSON.stringify(data)); };
+const acceptsGzip = req => /\bgzip\b/i.test(req?.headers?.['accept-encoding'] || '');
+const sendBuf = (res, status, buf, gz, req) => {
+  const useGz = gz && acceptsGzip(req);
+  const body = useGz ? gz : buf;
+  res.writeHead(status, {...SECURITY_HEADERS, 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Content-Length': body.length, ...(useGz ? {'Content-Encoding': 'gzip', Vary: 'Accept-Encoding'} : {})});
+  res.end(body);
+};
+const send = (res, status, data, req) => {
+  const buf = Buffer.from(JSON.stringify(data));
+  const gz = buf.length > 1024 && acceptsGzip(req) ? gzipSync(buf, {level: 1}) : null;
+  sendBuf(res, status, buf, gz, req);
+};
+
+let statusCache = {key: '', buf: null, gz: null};
+async function sendStatus(res, req) {
+  if (!snapshot) await collect();
+  const [unread, sp, ai] = [await unreadAlerts().catch(() => 0), space.status().map(({mount, percent, level, forecast}) => ({mount, percent, level, daysLeft: forecast?.daysLeft ?? null})), aiLimits.status()];
+  const upd = updateAvailable();
+  const key = `${snapshot.at}|${eventsRev}|${unread}|${upd}|${JSON.stringify(sp)}|${JSON.stringify(ai)}`;
+  if (statusCache.key !== key) {
+    const buf = Buffer.from(JSON.stringify({...snapshot, space: sp, aiLimits: ai, token, version: VERSION, updateAvailable: upd, alertsUnread: unread}));
+    statusCache = {key, buf, gz: buf.length > 1024 ? gzipSync(buf, {level: 1}) : null};
+  }
+  sendBuf(res, 200, statusCache.buf, statusCache.gz, req);
+}
+
+const staticCache = new Map();
+async function serveStatic(res, req, pathname) {
+  const root = resolve(ROOT, 'dist'), file = resolve(root, '.' + decodeURIComponent(pathname));
+  if (!file.startsWith(root + '/') && file !== root) return send(res, 403, {error: 'Forbidden'}, req);
+  const immutable = pathname.startsWith('/assets/');
+  let target = file, entry = staticCache.get(target);
+  const now = Date.now();
+  if (!entry || (!immutable && now - entry.checkedAt > 2000)) {
+    let st = await stat(target).catch(() => null);
+    if (!st?.isFile()) { target = resolve(root, 'index.html'); st = await stat(target); }
+    entry = staticCache.get(target);
+    if (!entry || entry.mtimeMs !== st.mtimeMs || entry.size !== st.size) {
+      const buf = await readFile(target);
+      const gz = buf.length > 1024 ? gzipSync(buf, {level: 6}) : null;
+      const etag = `"${createHash('sha1').update(buf).digest('base64url').slice(0, 16)}"`;
+      entry = {buf, gz: gz && gz.length < buf.length ? gz : null, etag, mtimeMs: st.mtimeMs, size: st.size, checkedAt: now, mime: MIME[extname(target)] || 'application/octet-stream'};
+      staticCache.set(target, entry);
+    } else {
+      entry.checkedAt = now;
+    }
+  }
+  if (req.headers['if-none-match'] === entry.etag) {
+    res.writeHead(304, {...SECURITY_HEADERS, ETag: entry.etag, 'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache'});
+    res.end(); return;
+  }
+  const useGz = entry.gz && acceptsGzip(req), body = useGz ? entry.gz : entry.buf;
+  res.writeHead(200, {...SECURITY_HEADERS, 'Content-Type': entry.mime, 'Content-Length': body.length, ETag: entry.etag,
+    'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache', ...(useGz ? {'Content-Encoding': 'gzip', Vary: 'Accept-Encoding'} : {})});
+  res.end(body);
+}
 
 const GET_ROUTES = {
   '/api/power': () => getPowerState(), '/api/energy': () => getEnergy(), '/api/profile': () => getPowerProfile(),
@@ -119,7 +188,6 @@ const GET_ROUTES = {
   '/api/alerts': async () => { await checkAlerts(); return getAlerts(); },
   '/api/traffic': u => getTraffic(u.searchParams.get('site') || undefined, u.searchParams.get('range') || undefined),
   '/api/ai/limits': u => aiLimits.get({refresh: u.searchParams.get('refresh') === '1'}),
-  '/api/status': async () => ({...snapshot, space: space.status().map(({mount, percent, level, forecast}) => ({mount, percent, level, daysLeft: forecast?.daysLeft ?? null})), aiLimits: aiLimits.status(), token, version: VERSION, updateAvailable: updateAvailable(), alertsUnread: await unreadAlerts().catch(() => 0)}),
   '/api/storage': async () => {
     const list = await usage.list(), levels = space.status();
     for (const m of list.mounts) {
@@ -158,6 +226,7 @@ async function handlePost(pathname, p) {
   if (pathname === '/api/power') { const pw = await savePowerSettings(p); record('Sleep settings updated'); return pw; }
   const {kind, id, action, pid} = p;
   if (kind === 'desktop') { if (!['on', 'off'].includes(action)) throw Error('Unsupported action'); const out = await desktopAction(action); record(`desktop: turned ${action}`); return out; }
+  if (!snapshot) await collect();
   if (kind === 'service' || kind === 'agent') {
     let out;
     if (kind === 'service') out = await serviceAction(id, action);
@@ -182,27 +251,26 @@ const POST_PATHS = new Set(['/api/action', '/api/power', '/api/profile', '/api/t
 http.createServer(async (req, res) => {
   try {
     const access = requestAccess(req.headers, {uid: await socketUid(req.socket)});
-    if (!access.allowed) return send(res, 403, {error: access.error});
+    if (!access.allowed) return send(res, 403, {error: access.error}, req);
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname.startsWith('/api/')) {
       await markViewed();
+      if (req.method === 'GET' && url.pathname === '/api/status') {
+        try { return await sendStatus(res, req); } catch (e) { return send(res, 400, {error: e.message}, req); }
+      }
       if (req.method === 'GET' && GET_ROUTES[url.pathname]) {
-        try { return send(res, 200, await GET_ROUTES[url.pathname](url)); } catch (e) { return send(res, 400, {error: e.message}); }
+        try { return send(res, 200, await GET_ROUTES[url.pathname](url), req); } catch (e) { return send(res, 400, {error: e.message}, req); }
       }
       if (req.method === 'POST' && POST_PATHS.has(url.pathname)) {
         const sup = Buffer.from(String(req.headers['x-server-token'] || '')), exp = Buffer.from(token);
-        if (sup.length !== exp.length || !timingSafeEqual(sup, exp)) return send(res, 403, {error: 'Refresh the dashboard and try again'});
-        if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return send(res, 415, {error: 'Expected application/json'});
-        let body = ''; for await (const chunk of req) { body += chunk; if (body.length > 32768) return send(res, 413, {error: 'Request too large'}); }
-        let payload; try { payload = JSON.parse(body); } catch { return send(res, 400, {error: 'Invalid JSON'}); }
-        try { return send(res, 200, await handlePost(url.pathname, payload)); } catch (e) { return send(res, 400, {error: e.message}); }
+        if (sup.length !== exp.length || !timingSafeEqual(sup, exp)) return send(res, 403, {error: 'Refresh the dashboard and try again'}, req);
+        if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return send(res, 415, {error: 'Expected application/json'}, req);
+        let body = ''; for await (const chunk of req) { body += chunk; if (body.length > 32768) return send(res, 413, {error: 'Request too large'}, req); }
+        let payload; try { payload = JSON.parse(body); } catch { return send(res, 400, {error: 'Invalid JSON'}, req); }
+        try { return send(res, 200, await handlePost(url.pathname, payload), req); } catch (e) { return send(res, 400, {error: e.message}, req); }
       }
-      return send(res, 404, {error: 'Not found'});
+      return send(res, 404, {error: 'Not found'}, req);
     }
-    const root = resolve(ROOT, 'dist'), file = resolve(root, '.' + decodeURIComponent(url.pathname));
-    if (!file.startsWith(root + '/') && file !== root) return send(res, 403, {error: 'Forbidden'});
-    let target = file; try { if (!(await stat(target)).isFile()) target = resolve(root, 'index.html'); } catch { target = resolve(root, 'index.html'); }
-    res.writeHead(200, {...SECURITY_HEADERS, 'Content-Type': MIME[extname(target)] || 'application/octet-stream', 'Cache-Control': url.pathname.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache'});
-    res.end(await readFile(target));
-  } catch { send(res, 500, {error: 'Unable to complete request'}); }
+    await serveStatic(res, req, url.pathname);
+  } catch { send(res, 500, {error: 'Unable to complete request'}, req); }
 }).listen(config.port, '127.0.0.1', () => console.log(`Homebase agent: http://127.0.0.1:${config.port}`));

@@ -2,7 +2,7 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {AlertTriangle, Clock, Flame, Gauge, History, RefreshCw, RotateCcw} from 'lucide-react';
 import {AreaChart} from './components/charts';
 import {AGENT_META, Empty, Panel, Skeleton} from './components/panels';
-import {ago, clock, levelColor, until} from './lib/format';
+import {ago, clock, getCached, levelColor, setCached, until} from './lib/format';
 import type {AgentLimits, AiLimitsResponse, AiLimitWindow, AiResetCredits} from './lib/types';
 
 const pct = (v: number) => (Number.isInteger(v) ? `${v}%` : `${v.toFixed(1)}%`);
@@ -112,14 +112,20 @@ function LimitsHistory({agents}: {agents: AgentLimits[]}) {
 }
 
 export default function AiLimitsPanel({now, refreshTick = 0}: {now: number; refreshTick?: number}) {
-  const [data, setData] = useState<AiLimitsResponse | null>(null), [loading, setLoading] = useState(false), [error, setError] = useState('');
+  const [data, setData] = useState<AiLimitsResponse | null>(() => getCached<AiLimitsResponse>('/api/ai/limits')), [loading, setLoading] = useState(false), [error, setError] = useState('');
   const inflight = useRef<Promise<void> | null>(null);
   const load = useCallback((force = false) => inflight.current ??= (async () => {
     if (force) setLoading(true);
-    try { const r = await fetch(`/api/ai/limits${force ? '?refresh=1' : ''}`, {signal: AbortSignal.timeout(15000)}); if (!r.ok) throw Error('Could not read AI usage limits'); setData(await r.json()); setError(''); }
+    try { const r = await fetch(`/api/ai/limits${force ? '?refresh=1' : ''}`, {signal: AbortSignal.timeout(15000)}); if (!r.ok) throw Error('Could not read AI usage limits'); setData(setCached('/api/ai/limits', await r.json() as AiLimitsResponse)); setError(''); }
     catch (e) { setError((e as Error).message || 'Could not read AI usage limits'); } finally { inflight.current = null; if (force) setLoading(false); }
   })(), []);
-  useEffect(() => { load(false); const id = setInterval(() => { if (!document.hidden) load(false); }, 60000); return () => clearInterval(id); }, [load]);
+  useEffect(() => {
+    load(false);
+    const id = setInterval(() => { if (!document.hidden) load(false); }, 60000);
+    const onVis = () => { if (!document.hidden) load(false); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => { clearInterval(id); document.removeEventListener('visibilitychange', onVis); };
+  }, [load]);
   useEffect(() => { if (refreshTick > 0) load(true); }, [refreshTick, load]);
   if (data && !data.enabled) return null;
   const agents = data?.agents || [], active = agents.filter(a => a.available).length;

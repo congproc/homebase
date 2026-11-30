@@ -2,7 +2,7 @@ import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from
 import {AlertTriangle, ArrowDown, ArrowRight, ArrowUp, ArrowUpToLine, Check, ChevronRight, FolderOpen, FolderSearch, Info, ListChecks, Lock, RefreshCw, Square, Trash2, X} from 'lucide-react';
 import {toast} from 'sonner';
 import {Empty, Panel} from './components/panels';
-import {ago, apiPost, bytes, copyText, levelColor, levelFor, since} from './lib/format';
+import {ago, apiPost, bytes, copyText, getCached, levelColor, levelFor, setCached, since} from './lib/format';
 import UsageDetail, {DeleteDialog, VERDICTS, announceDelete, type Categories} from './UsageDetail';
 import UsageCleanup from './UsageCleanup';
 
@@ -91,8 +91,12 @@ function Treemap({node, mode, now, cats, selected, select, open, hover, setHover
 }
 
 export default function UsagePanel({token, now, setupCommand, user}: {token?: string; now: number; setupCommand?: string; user?: string}) {
-  const [mounts, setMounts] = useState<MountInfo[] | null>(null), [mount, setMount] = useState<string | null>(null), [path, setPath] = useState('/');
-  const [tree, setTree] = useState<TreeResponse | null>(null), [loading, setLoading] = useState(false), [mode, setMode] = useState<ColorMode>('category');
+  const cachedStorage = getCached<{mounts: MountInfo[]}>('/api/storage');
+  const [mounts, setMounts] = useState<MountInfo[] | null>(() => cachedStorage?.mounts ?? null);
+  const [mount, setMount] = useState<string | null>(() => cachedStorage?.mounts[0]?.mount ?? null);
+  const [path, setPath] = useState('/');
+  const treeUrl = mount ? `/api/storage/tree?mount=${encodeURIComponent(mount)}&path=${encodeURIComponent(path)}&depth=2` : '';
+  const [tree, setTree] = useState<TreeResponse | null>(() => treeUrl ? getCached<TreeResponse>(treeUrl) : null), [loading, setLoading] = useState(false), [mode, setMode] = useState<ColorMode>('category');
   const [sel, setSel] = useState<{at: string; items: string[]; focus: string | null; anchor: string | null} | null>(null), [selectMode, setSelectMode] = useState(false);
   const [batch, setBatch] = useState<string[] | null>(null), [hover, setHover] = useState<string | null>(null), [sort, setSort] = useState<Sort>({key: 'size', dir: -1});
   const [narrow, setNarrow] = useState(false), [view, setView] = useState<'map' | 'cleanup'>('map'), [version, setVersion] = useState(0), [busy, setBusy] = useState(false);
@@ -102,18 +106,20 @@ export default function UsagePanel({token, now, setupCommand, user}: {token?: st
   useLayoutEffect(() => { const el = panelRef.current; if (!el) return; const ro = new ResizeObserver(([e]) => setNarrow(e.contentRect.width < 860)); ro.observe(el); return () => ro.disconnect(); }, []);
 
   const refresh = useCallback(async () => {
-    try { const r = await fetch('/api/storage'); if (r.ok) { const v = await r.json() as {mounts: MountInfo[]}; setMounts(v.mounts); setMount(m => m && v.mounts.some(x => x.mount === m) ? m : v.mounts[0]?.mount ?? null); } } catch { /* next poll */ }
+    try { const r = await fetch('/api/storage'); if (r.ok) { const v = setCached('/api/storage', await r.json() as {mounts: MountInfo[]}); setMounts(v.mounts); setMount(m => m && v.mounts.some(x => x.mount === m) ? m : v.mounts[0]?.mount ?? null); } } catch { /* next poll */ }
   }, []);
   const current = mounts?.find(m => m.mount === mount) || null, running = !!current?.running, scannedAt = current?.scan?.scannedAt;
   useEffect(() => { refresh(); }, [refresh]);
   useEffect(() => { if (!mounts?.some(m => m.running)) return; const t = setInterval(refresh, 1500); return () => clearInterval(t); }, [mounts, refresh]);
   useEffect(() => {
-    if (!mount) return; let live = true; setLoading(true);
-    fetch(`/api/storage/tree?mount=${encodeURIComponent(mount)}&path=${encodeURIComponent(path)}&depth=2`)
+    if (!mount) return; let live = true;
+    const cached = getCached<TreeResponse>(treeUrl);
+    if (cached) setTree(cached); else setLoading(true);
+    fetch(treeUrl)
       .then(async r => { const v = await r.json(); if (!r.ok) throw Error(v.error); return v as TreeResponse; })
-      .then(v => { if (live) setTree(v); }).catch(e => { if (!live) return; if (path !== '/') { toast.error(e.message); setPath('/'); } else setTree(null); }).finally(() => { if (live) setLoading(false); });
+      .then(v => { if (live) { setCached(treeUrl, v); setTree(v); } }).catch(e => { if (!live) return; if (path !== '/') { toast.error(e.message); setPath('/'); } else setTree(null); }).finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
-  }, [mount, path, scannedAt, version]);
+  }, [mount, path, treeUrl, scannedAt, version]);
   const shownPath = tree?.path;
   useEffect(() => {
     if (!shownPath) return;

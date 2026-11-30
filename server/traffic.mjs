@@ -40,6 +40,7 @@ export function updateControl({action, sid, sids, ip, label}) {
     await mkdir(path.dirname(CONTROL_FILE), {recursive: true, mode: 0o700});
     const tmp = CONTROL_FILE + '.tmp-' + process.pid;
     await writeFile(tmp, JSON.stringify(c, null, 1) + '\n', {mode: 0o600}); await rename(tmp, CONTROL_FILE);
+    trafficCache.clear();
     return c;
   });
   writing = job.catch(() => {}); return job;
@@ -68,12 +69,18 @@ export async function readLog(p) {
   c.used = Date.now(); files.set(p, c); sweepLogCache(c.used); return c.records;
 }
 
+const uaCache = new Map();
 export function describeAgent(ua = '') {
   if (!ua) return {device: 'Unknown', browser: 'Unknown', kind: 'other', bot: false};
+  const hit = uaCache.get(ua);
+  if (hit) return hit;
   const bot = /bot|crawl|spider|slurp|curl|wget|python|go-http|headless|preview|facebookexternalhit|zalo.*preview/i.test(ua);
   const device = /iPad/.test(ua) ? 'iPad' : /iPhone/.test(ua) ? 'iPhone' : /Android/.test(ua) ? (/Mobile/.test(ua) ? 'Android phone' : 'Android tablet') : /Macintosh|Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows PC' : /CrOS/.test(ua) ? 'Chromebook' : /Linux/.test(ua) ? 'Linux' : /curl/i.test(ua) ? 'Command line' : 'Unknown';
   const browser = /Zalo/i.test(ua) ? 'Zalo' : /FBAN|FBAV|Messenger/.test(ua) ? 'Facebook' : /Edg\//.test(ua) ? 'Edge' : /OPR\/|Opera/.test(ua) ? 'Opera' : /CriOS|Chrome\//.test(ua) ? 'Chrome' : /FxiOS|Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : /curl/i.test(ua) ? 'curl' : ua.split(/[ /]/)[0].slice(0, 24);
-  return {device, browser, kind: bot ? 'bot' : /iPhone|Android.*Mobile/.test(ua) ? 'phone' : /iPad|Android/.test(ua) ? 'tablet' : device === 'Unknown' ? 'other' : 'desktop', bot};
+  const val = {device, browser, kind: bot ? 'bot' : /iPhone|Android.*Mobile/.test(ua) ? 'phone' : /iPad|Android/.test(ua) ? 'tablet' : device === 'Unknown' ? 'other' : 'desktop', bot};
+  if (uaCache.size >= 2048) uaCache.delete(uaCache.keys().next().value);
+  uaCache.set(ua, val);
+  return val;
 }
 
 let tsCache = {at: 0, value: null};
@@ -96,16 +103,25 @@ export async function tailscaleState() {
   return (tsCache = {at: Date.now(), value: {devices, routes, error}}).value;
 }
 
+const prefixCache = new Map();
 const prefix = (ip = '') => {
   if (!ip.includes(':')) return ip;
+  const hit = prefixCache.get(ip);
+  if (hit) return hit;
   const [l, r = ''] = ip.split('::'), a = l ? l.split(':') : [], b = r ? r.split(':') : [];
-  return [...a, ...Array(Math.max(0, 8 - a.length - b.length)).fill('0'), ...b].slice(0, 4).join(':') + '::/64';
+  const val = [...a, ...Array(Math.max(0, 8 - a.length - b.length)).fill('0'), ...b].slice(0, 4).join(':') + '::/64';
+  if (prefixCache.size >= 4096) prefixCache.delete(prefixCache.keys().next().value);
+  prefixCache.set(ip, val);
+  return val;
 };
 
+const trafficCache = new Map();
 export async function getTraffic(siteId, rangeId = '24h') {
   if (!SITES.length) return {configured: false, sites: [], configPath: config.configPath};
   const site = SITES.find(s => s.id === siteId) || SITES[0], range = RANGES[rangeId] ? rangeId : '24h', {hours, bucket} = RANGES[range];
-  const now = Date.now(), since = now - hours * 3600e3, names = await readdir(LOG_DIR).catch(() => []);
+  const cacheKey = `${site.id}:${range}`, now = Date.now(), cached = trafficCache.get(cacheKey);
+  if (cached && now - cached.at < 5000) return cached.value;
+  const since = now - hours * 3600e3, names = await readdir(LOG_DIR).catch(() => []);
   const dated = re => names.map(n => [n, n.match(re)?.[1]]).filter(([, d]) => d), reFor = s => new RegExp(`^${s.prefix}-(\\d{4}-\\d{2}-\\d{2})\\.jsonl$`);
   const sinceDay = new Date(since - 86400e3).toISOString().slice(0, 10);
   const all = (await Promise.all(dated(reFor(site)).filter(([, d]) => d >= sinceDay).sort((a, b) => a[1].localeCompare(b[1])).map(([n]) => readLog(`${LOG_DIR}/${n}`)))).flat();
@@ -139,7 +155,7 @@ export async function getTraffic(siteId, rangeId = '24h') {
     return {...d, sessions, ips, status: d.currentSession && lastHasSession && !revoked.has(d.currentSession) ? 'signed-in' : sessions.length ? 'signed-out' : 'visitor', online: now - d.lastAt < ONLINE_MS, blocked: ips.some(ip => blockedIps.has(ip)), rotatingIp: ips.length > 1};
   }).sort((a, b) => b.lastAt - a.lastAt);
   const people = list.filter(d => !d.bot);
-  return {
+  const result = {
     site, range, sites: SITES.filter(s => s.id === site.id || dated(reFor(s)).length).map(({id, name}) => ({id, name})), since, loggingSince: all[0]?.at || null,
     totals: {devices: people.length, signedIn: people.filter(d => d.status === 'signed-in').length, onlineNow: people.filter(d => d.online).length, bots: list.length - people.length, pageViews, requests: rows.length, bytes, signIns, failedSignIns: failed},
     series: series.map(b => ({at: b.at, requests: b.requests, pageViews: b.pageViews, visitors: b.visitors.size})), bucketMs: bucket, heat, devices: list.slice(0, 300),
@@ -147,4 +163,6 @@ export async function getTraffic(siteId, rangeId = '24h') {
     access: {routes: ts.routes, devices: ts.devices.map(({name, os, online, lastSeen, self, ips}) => ({name, os, online, lastSeen, self, ip: ips.find(i => !i.includes(':')) || ips[0]})), error: ts.error},
     ownIps: ['127.0.0.1', '::1', ...(ts.devices.find(d => d.self)?.ips || [])], control, configured: true,
   };
+  trafficCache.set(cacheKey, {at: Date.now(), value: result});
+  return result;
 }

@@ -3,6 +3,7 @@ import {execFile} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import os from 'node:os';
 import {config} from './config.mjs';
+import {sudoAllows} from './sudo.mjs';
 
 export const MACHINE_ACTIONS = ['reboot', 'poweroff'];
 const exec = (bin, args, {input, timeout = 30000} = {}) => new Promise(resolve => {
@@ -45,7 +46,7 @@ export function verifyOwnPassword(password, {chkpwd = ['/usr/sbin/unix_chkpwd', 
   });
 }
 
-export const getMachine = async () => ({control: (await exec('sudo', ['-n', '-l'])).output.includes(`${config.powerHelper} machine`), setupCommand: config.setupCommand, retryAfter: limiter.retryAfter()});
+export const getMachine = async () => ({control: await sudoAllows(`${config.powerHelper} machine`), setupCommand: config.setupCommand, retryAfter: limiter.retryAfter()});
 
 export async function machineAction(action, password) {
   if (!MACHINE_ACTIONS.includes(action)) throw Error('Unsupported action');

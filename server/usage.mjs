@@ -1,4 +1,5 @@
-import {spawn, execFileSync} from 'node:child_process';
+import {spawn} from 'node:child_process';
+import {accessSync, constants} from 'node:fs';
 import {readFile, rm, statfs} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
@@ -51,7 +52,10 @@ export function view(node, depth = 2, {top = LIMITS.top, nested = LIMITS.nested,
 export function find(tree, parts) { let n = tree; for (const p of parts) { n = n.ch?.find(c => c.n === p); if (!n) return null; } return n; }
 
 const cacheFile = mount => path.join(CACHE_DIR, createHash('sha256').update(mount).digest('hex').slice(0, 16) + '.json.gz');
-const hasBin = bin => { try { execFileSync('sh', ['-c', `command -v ${bin}`], {stdio: 'ignore'}); return true; } catch { return false; } };
+const hasBin = bin => (process.env.PATH || '').split(path.delimiter).some(d => {
+  if (!d) return false;
+  try { accessSync(path.join(d, bin), constants.X_OK); return true; } catch { return false; }
+});
 const PRIORITY = [...(hasBin('ionice') ? ['ionice', '-c3'] : []), ...(hasBin('nice') ? ['nice', '-n', '19'] : [])];
 
 export function createUsage({mountinfo = () => readFile('/proc/self/mountinfo', 'utf8'), swapsFile = '/proc/swaps', proc = '/proc', cacheOf = cacheFile, record = () => {},

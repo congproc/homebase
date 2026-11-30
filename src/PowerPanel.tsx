@@ -3,7 +3,7 @@ import {AlertTriangle, ArrowUpRight, Check, Clock, Globe, Info, Monitor, Monitor
 import {toast} from 'sonner';
 import {SetupCommand, Switch, useConfirm} from './components/ui';
 import {Empty, Panel, Pill, Skeleton} from './components/panels';
-import {apiPost, usePolled} from './lib/format';
+import {apiPost, getCached, setCached, usePolled} from './lib/format';
 
 type Config = {enabled: boolean; sleepTime: string; wakeTime: string; blockSsh: boolean; blockTmux: boolean; services: Record<string, boolean>};
 type HostedService = {id: string; remoteUrl?: string; unit: string; name: string; description: string; scope: string; state: string; subState: string; pid: number | null; memory: number | null; cpuSeconds: number | null; startedAt: string | null; bootEnabled: boolean; restart: string; type: string; preventSleep: boolean; blockingNow: boolean; url?: string; port?: number; manual?: boolean; error?: string; responding?: boolean; endpointStatus?: number; job?: {timer: string | null; next: string | null; lastStart: string | null; lastExit: string | null; result: string | null; exitStatus: number}};
@@ -60,18 +60,24 @@ function DesktopPanel({token}: {token?: string}) {
 }
 
 export default function PowerPanel({mode, token}: {mode: 'services' | 'settings'; token?: string}) {
-  const [power, setPower] = useState<Power | null>(null), [draft, setDraft] = useState<Config | null>(null);
+  const cachedPower = getCached<Power>('/api/power');
+  const [power, setPower] = useState<Power | null>(cachedPower), [draft, setDraft] = useState<Config | null>(() => cachedPower ? structuredClone(cachedPower.config) : null);
   const [error, setError] = useState(''), [saving, setSaving] = useState(false), [pending, setPending] = useState<string | null>(null);
   const ask = useConfirm();
   const refresh = useCallback(async () => {
-    try { const r = await fetch('/api/power'); if (!r.ok) throw Error('Unable to read sleep settings'); const v = await r.json() as Power; setPower(v); setDraft(old => old ?? structuredClone(v.config)); setError(''); }
+    try { const r = await fetch('/api/power'); if (!r.ok) throw Error('Unable to read sleep settings'); const v = setCached('/api/power', await r.json() as Power); setPower(v); setDraft(old => old ?? structuredClone(v.config)); setError(''); }
     catch (e) { setError((e as Error).message); }
   }, []);
-  useEffect(() => { const f = setTimeout(refresh, 0), id = setInterval(refresh, 15000); return () => { clearTimeout(f); clearInterval(id); }; }, [refresh]);
+  useEffect(() => {
+    const f = setTimeout(refresh, 0), id = setInterval(() => { if (!document.hidden) refresh(); }, 15000);
+    const onVis = () => { if (!document.hidden) refresh(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => { clearTimeout(f); clearInterval(id); document.removeEventListener('visibilitychange', onVis); };
+  }, [refresh]);
 
   const save = async (cfg: Config) => {
     if (!token) return; setSaving(true);
-    try { const v = await apiPost<Power>('/api/power', token, cfg); setPower(v); setDraft(structuredClone(v.config)); toast.success('Sleep policy saved'); setError(''); }
+    try { const v = setCached('/api/power', await apiPost<Power>('/api/power', token, cfg)); setPower(v); setDraft(structuredClone(v.config)); toast.success('Sleep policy saved'); setError(''); }
     catch (e) { toast.error((e as Error).message); } finally { setSaving(false); }
   };
   const control = async (s: HostedService, action: 'start' | 'stop' | 'restart') => {

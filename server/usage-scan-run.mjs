@@ -16,7 +16,7 @@ export const summarize = (meta, tree, root, swaps) =>
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
   const [root, out, mountsJson] = process.argv.slice(2), started = Date.now(), send = m => { if (process.send) process.send(m); };
   try {
-    const {tree, stats} = await scanTree(root, {mountpoints: new Set(JSON.parse(mountsJson || '[]')), onProgress: p => send({type: 'progress', ...p}), deadline: started + 3600000});
+    const {tree, stats} = await scanTree(root, {mountpoints: new Set(JSON.parse(mountsJson || '[]')), onProgress: p => send({type: 'progress', ...p}), deadline: started + 3600000, parallel: true});
     send({type: 'progress', ...stats, phase: 'saving'});
     let previous = await readCache(out);
     const prevMeta = previous?.meta?.root === root ? {scannedAt: previous.meta.scannedAt, bytes: previous.tree?.d ?? previous.meta.bytes} : null;

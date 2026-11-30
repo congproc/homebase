@@ -75,13 +75,38 @@ export async function apiPost<T = Record<string, unknown>>(url: string, token: s
 export const copyText = (text: string, msg = 'Copied', fallback = 'Copy it manually') =>
   navigator.clipboard?.writeText(text).then(() => toast.success(msg), () => toast.error(fallback));
 
+const clientCache = new Map<string, unknown>();
+export function getCached<T>(key: string): T | null {
+  return (clientCache.get(key) as T | undefined) ?? null;
+}
+export function setCached<T>(key: string, value: T): T {
+  if (clientCache.size > 128 && !clientCache.has(key)) clientCache.delete(clientCache.keys().next().value!);
+  clientCache.set(key, value);
+  return value;
+}
+
 export function usePolled<T>(url: string, every: number) {
-  const [data, setData] = useState<T | null>(null);
-  const refresh = useCallback(async () => {
-    try { const r = await fetch(url); if (r.ok) setData(await r.json() as T); } catch { /* next poll */ }
+  const [data, setData] = useState<T | null>(() => getCached<T>(url));
+  const setAndCache = useCallback((next: React.SetStateAction<T | null>) => {
+    setData(prev => {
+      const val = typeof next === 'function' ? (next as (p: T | null) => T | null)(prev) : next;
+      if (val !== null) setCached(url, val);
+      return val;
+    });
   }, [url]);
-  useEffect(() => { const first = setTimeout(refresh, 0); const id = setInterval(refresh, every); return () => { clearTimeout(first); clearInterval(id); }; }, [refresh, every]);
-  return [data, setData, refresh] as const;
+  const refresh = useCallback(async () => {
+    try { const r = await fetch(url); if (r.ok) { const v = await r.json() as T; setCached(url, v); setData(v); } } catch { /* next poll */ }
+  }, [url]);
+  useEffect(() => {
+    const cached = getCached<T>(url);
+    if (cached) setData(cached);
+    const first = setTimeout(refresh, 0);
+    const id = setInterval(() => { if (!document.hidden) refresh(); }, every);
+    const onVis = () => { if (!document.hidden) refresh(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => { clearTimeout(first); clearInterval(id); document.removeEventListener('visibilitychange', onVis); };
+  }, [url, refresh, every]);
+  return [data, setAndCache, refresh] as const;
 }
 
 export function registerMonitoringTool() {

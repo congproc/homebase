@@ -1,18 +1,22 @@
 'use client';
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {lazy, Suspense, useCallback, useEffect, useRef, useState} from 'react';
 import {Activity, BarChart3, Box, ChevronRight, Clock, Copy, Download, Globe, HardDrive, LayoutDashboard, Menu, Plug, Plus, RefreshCw, Search, Server, Terminal, Trash2, Zap} from 'lucide-react';
 import {Toaster, toast} from 'sonner';
 import {Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut, ConfirmProvider, Dialog, DialogContent, DialogDescription, DialogTitle, LogoMark, Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarTrigger, useConfirm, useSidebar, useStatusFavicon} from '../src/components/ui';
-import PowerPanel from '../src/PowerPanel';
-import EnergyPanel from '../src/EnergyPanel';
-import {AdvisorPanel, PowerProfilePanel} from '../src/PowerProfilePanel';
-import {FeaturesPanel, MachinePower, UpdatePanel} from '../src/HostPanels';
-import TrafficPanel from '../src/TrafficPanel';
-import StoragePanel from '../src/StoragePanel';
-import AiLimitsPanel from '../src/AiLimitsPanel';
-import {ActivityPanel, AiPanel, ContainersPanel, EventsPanel, GpuPanel, HealthPanel, HostDetails, ModelsPanel, Pill, ProcessesPanel, StatCards, TmuxPanel, agentTitle} from '../src/components/panels';
+import {ActivityPanel, AiPanel, ContainersPanel, EventsPanel, GpuPanel, HealthPanel, HostDetails, ModelsPanel, Pill, ProcessesPanel, Skeleton, StatCards, TmuxPanel, agentTitle} from '../src/components/panels';
 import {ago, apiPost, clock, copyText, elapsed, featureOn, health, registerMonitoringTool} from '../src/lib/format';
-import type {FeatureId, Features, Status} from '../src/lib/types';
+import type {FeatureId, Features, Level, Status} from '../src/lib/types';
+
+const PowerPanel = lazy(() => import('../src/PowerPanel'));
+const EnergyPanel = lazy(() => import('../src/EnergyPanel'));
+const PowerProfilePanel = lazy(() => import('../src/PowerProfilePanel').then(m => ({default: m.PowerProfilePanel})));
+const AdvisorPanel = lazy(() => import('../src/PowerProfilePanel').then(m => ({default: m.AdvisorPanel})));
+const FeaturesPanel = lazy(() => import('../src/HostPanels').then(m => ({default: m.FeaturesPanel})));
+const MachinePower = lazy(() => import('../src/HostPanels').then(m => ({default: m.MachinePower})));
+const UpdatePanel = lazy(() => import('../src/HostPanels').then(m => ({default: m.UpdatePanel})));
+const TrafficPanel = lazy(() => import('../src/TrafficPanel'));
+const StoragePanel = lazy(() => import('../src/StoragePanel'));
+const AiLimitsPanel = lazy(() => import('../src/AiLimitsPanel'));
 
 const NAV = [
   {name: 'Overview', slug: 'overview', icon: LayoutDashboard, group: 'Monitor', blurb: 'A little clarity for everything you’re running.'},
@@ -45,6 +49,68 @@ const FKEY = 'homebase.features';
 const cachedFeatures = (): Features | null => { try { return JSON.parse(localStorage.getItem(FKEY) || 'null'); } catch { return null; } };
 const RANK = {ok: 0, warn: 1, critical: 2} as const;
 
+const prefetched = new Set<PageName>();
+function prefetchPage(page: PageName) {
+  if (prefetched.has(page)) return;
+  prefetched.add(page);
+  if (page === 'Storage') void import('../src/StoragePanel');
+  else if (page === 'Traffic') void import('../src/TrafficPanel');
+  else if (page === 'Services') void import('../src/PowerPanel');
+  else if (page === 'AI & terminals') void import('../src/AiLimitsPanel');
+  else if (page === 'Power') { void import('../src/EnergyPanel'); void import('../src/PowerProfilePanel'); void import('../src/PowerPanel'); }
+  else if (page === 'Host') void import('../src/HostPanels');
+}
+
+function useSecondTick(active = true) {
+  const [t, setT] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    const id = setInterval(() => { if (!document.hidden) setT(Date.now()); }, 1000);
+    const onVis = () => { if (!document.hidden) setT(Date.now()); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => { clearInterval(id); document.removeEventListener('visibilitychange', onVis); };
+  }, [active]);
+  return t;
+}
+
+function TopbarClock() {
+  const [text, setText] = useState(() => clock(Date.now()));
+  useEffect(() => {
+    const sync = () => { const next = clock(Date.now()); setText(prev => prev === next ? prev : next); };
+    const id = setInterval(() => { if (!document.hidden) sync(); }, 1000);
+    document.addEventListener('visibilitychange', sync);
+    return () => { clearInterval(id); document.removeEventListener('visibilitychange', sync); };
+  }, []);
+  return <span className="mono hide-sm">{text}</span>;
+}
+
+function ConnectionBadge({d, error}: {d: Status | null; error: string}) {
+  const t = useSecondTick(!!d);
+  return <span className={`connection ${error ? 'offline' : d ? '' : 'pending'}`} title={d ? `Last reading ${clock(d.at, true)}` : undefined}>
+    <i />{error ? 'Disconnected' : d ? <>Live <span className="hide-sm">· {ago(t - d.at)}</span></> : 'Connecting'}
+  </span>;
+}
+
+function SidebarHost({d, level, title}: {d: Status | null; level: Level; title: string}) {
+  const t = useSecondTick(!!d);
+  const uptime = (d?.uptime || 0) + (d ? (t - d.at) / 1000 : 0);
+  return <div className="workspace"><span className="host-avatar"><Server size={16} /></span>
+    <div title={d ? `${d.hostname} · ${d.cores} cores · up ${elapsed(uptime)}` : undefined}><strong>{d?.hostname || 'Home lab'}</strong><small>{d ? `${d.cores} cores · ${elapsed(uptime).split(' ').slice(0, 2).join(' ')} up` : 'Connecting…'}</small></div>
+    <span className={`pulse-dot level-${level}`} title={title} /></div>;
+}
+
+function LiveUptime({d}: {d: Status | null}) {
+  const t = useSecondTick(!!d);
+  const uptime = (d?.uptime || 0) + (d ? (t - d.at) / 1000 : 0);
+  const sl = d?.sleep, asleep = sl?.asleep ?? 0, awake = Math.max(0, uptime - asleep);
+  return <div className="host-uptime"><Clock size={15} /><div>
+    <small>Since boot{sl ? ` · ${new Date(sl.bootAt).toLocaleString([], {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'})}` : ''}</small>
+    <strong className="mono">{d ? elapsed(uptime) : '—'}</strong>
+    {sl && <><div className="awake-bar" title={`Awake ${elapsed(awake)} · Asleep ${elapsed(asleep)}`}><span style={{width: `${uptime ? (awake / uptime) * 100 : 100}%`}} /></div>
+      <div className="awake-legend"><span><i className="awake" />Awake {elapsed(awake)}</span><span><i className="asleep" />Asleep {asleep >= 60 ? elapsed(asleep) : '0m'}{sl.count ? ` · ${sl.count}×` : ''}</span></div></>}
+  </div></div>;
+}
+
 export default function Page() { return <ConfirmProvider><Home /></ConfirmProvider>; }
 
 function Home() {
@@ -67,16 +133,16 @@ function Home() {
 
   const inFlight = useRef<Promise<void> | null>(null);
   const refresh = useCallback(() => inFlight.current ??= (async () => {
-    try { const r = await fetch('/api/status', {signal: AbortSignal.timeout(8000)}); if (!r.ok) throw Error('Local agent is unavailable'); setData(await r.json()); setError(''); }
+    try { const r = await fetch('/api/status', {signal: AbortSignal.timeout(8000)}); if (!r.ok) throw Error('Local agent is unavailable'); setData(await r.json()); setNow(Date.now()); setError(''); }
     catch { setError('Connection lost. Retrying every 5 seconds.'); } finally { inFlight.current = null; }
   })(), []);
   useEffect(() => {
-    const first = setTimeout(refresh, 0), poll = setInterval(() => { if (!document.hidden) refresh(); }, 5000), tick = setInterval(() => setNow(Date.now()), 1000);
-    const onVis = () => { if (!document.hidden) refresh(); };
+    const first = setTimeout(refresh, 0), poll = setInterval(() => { if (!document.hidden) refresh(); }, 5000), tick = setInterval(() => { if (!document.hidden) setNow(Date.now()); }, 15000);
+    const onVis = () => { if (!document.hidden) { setNow(Date.now()); refresh(); } };
     document.addEventListener('visibilitychange', onVis);
     return () => { clearTimeout(first); clearInterval(poll); clearInterval(tick); document.removeEventListener('visibilitychange', onVis); };
   }, [refresh]);
-  const manualRefresh = async () => { setRefreshing(true); setRefreshTick(n => n + 1); await Promise.all([refresh(), new Promise(r => setTimeout(r, 450))]); setRefreshing(false); };
+  const manualRefresh = async () => { setRefreshing(true); setRefreshTick(n => n + 1); await Promise.all([refresh(), new Promise(r => setTimeout(r, 180))]); setRefreshing(false); };
 
   const action = async (kind: 'docker' | 'tmux' | 'agent', id: string, act: string, label = id, pid?: number) => {
     if (!d) return; setBusy(true); setPending(`${kind}:${id}:${act}`);
@@ -159,19 +225,17 @@ function Home() {
       body: <>{pid ? 'This process' : `All ${d?.agents.find(a => a.name === n)?.processes?.length ?? ''} running processes`} will receive a stop signal (SIGTERM). Any conversation or task in progress ends immediately.{n === 'claude' && <><br /><br /><strong>Heads-up:</strong> this includes any Claude Code session you are using right now.</>}</>}))) return;
     action('agent', n, act, label, pid);
   };
-  const sl = d?.sleep, asleep = sl?.asleep ?? 0, awake = Math.max(0, uptime - asleep);
+  const pageFallback = <div className="pad"><Skeleton h={180} /></div>;
 
   return <SidebarProvider style={{'--sidebar-width': '232px'} as React.CSSProperties}>
     <Sidebar>
       <SidebarHeader className="brand"><span className="brand-symbol" title={h.title}><LogoMark level={h.level} size={19} /></span><span>homebase<span className={`brand-period level-${h.level}`}>.</span></span></SidebarHeader>
       <SidebarContent>
-        <div className="workspace"><span className="host-avatar"><Server size={16} /></span>
-          <div title={d ? `${d.hostname} · ${d.cores} cores · up ${elapsed(uptime)}` : undefined}><strong>{d?.hostname || 'Home lab'}</strong><small>{d ? `${d.cores} cores · ${elapsed(uptime).split(' ').slice(0, 2).join(' ')} up` : 'Connecting…'}</small></div>
-          <span className={`pulse-dot level-${h.level}`} title={h.title} /></div>
+        <SidebarHost d={d} level={h.level} title={h.title} />
         <button className="sidebar-search" onClick={() => setPalette(true)}><Search size={14} /><span>Search & jump</span><kbd>Ctrl K</kbd></button>
         {GROUPS.filter(g => pages.some(p => p.group === g)).map(g => <div className="nav-group" key={g}><div className="nav-label">{g}</div>
           <SidebarMenu className="nav-menu">{pages.map(({name: n, icon: Icon, group}, i) => group === g && <SidebarMenuItem key={n}>
-            <NavButton active={page === n} onClick={() => setPage(n)}><Icon size={17} /><span>{n}</span>
+            <NavButton active={page === n} onPrefetch={() => prefetchPage(n)} onClick={() => setPage(n)}><Icon size={17} /><span>{n}</span>
               {counts[n] ? <em className={n === 'Traffic' || n === 'Storage' || n === 'AI & terminals' ? 'alert' : undefined}>{counts[n]}</em> : i < 10 ? <kbd className="nav-key">{(i + 1) % 10}</kbd> : null}</NavButton>
           </SidebarMenuItem>)}</SidebarMenu></div>)}
       </SidebarContent>
@@ -191,8 +255,8 @@ function Home() {
         <div className="topbar-right">
           {d?.updateAvailable && <button className="button small primary topbar-update" onClick={() => { setPage('Host'); setUpdateReq(n => n + 1); }} title="A newer Homebase is available"><Download size={13} /><span className="hide-sm">Update</span></button>}
           <button className="topbar-search" onClick={() => setPalette(true)} aria-label="Open command palette"><Search size={14} /><span>Search</span><kbd>Ctrl K</kbd></button>
-          <span className={`connection ${error ? 'offline' : d ? '' : 'pending'}`} title={d ? `Last reading ${clock(d.at, true)}` : undefined}><i />{error ? 'Disconnected' : d ? <>Live <span className="hide-sm">· {ago(stale)}</span></> : 'Connecting'}</span>
-          <span className="topbar-divider hide-sm" /><span className="mono hide-sm">{clock(now)}</span>
+          <ConnectionBadge d={d} error={error} />
+          <span className="topbar-divider hide-sm" /><TopbarClock />
         </div>
       </header>
       <div className="content" key={page}>
@@ -206,26 +270,21 @@ function Home() {
           <span className="host-icon"><Server size={22} /></span>
           <div className="host-identity"><strong>{d?.hostname || 'Local server'}<Pill on={!!d && !error}>{d ? (error ? 'Stale' : 'Online') : 'Connecting'}</Pill></strong>
             <small>{d?.platform || 'Discovering system'} <span>·</span> <span className="mono">{d?.interfaces[0]?.address || '127.0.0.1'}</span>{d?.cpuModel && <span className="hide-md"> <span>·</span> {d.cpuModel}</span>}</small></div>
-          <div className="host-uptime"><Clock size={15} /><div>
-            <small>Since boot{sl ? ` · ${new Date(sl.bootAt).toLocaleString([], {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'})}` : ''}</small>
-            <strong className="mono">{d ? elapsed(uptime) : '—'}</strong>
-            {sl && <><div className="awake-bar" title={`Awake ${elapsed(awake)} · Asleep ${elapsed(asleep)}`}><span style={{width: `${uptime ? (awake / uptime) * 100 : 100}%`}} /></div>
-              <div className="awake-legend"><span><i className="awake" />Awake {elapsed(awake)}</span><span><i className="asleep" />Asleep {asleep >= 60 ? elapsed(asleep) : '0m'}{sl.count ? ` · ${sl.count}×` : ''}</span></div></>}
-          </div></div>
-          <MachinePower token={d?.token} hostname={d?.hostname} user={d?.user} />
+          <LiveUptime d={d} />
+          <Suspense fallback={null}><MachinePower token={d?.token} hostname={d?.hostname} user={d?.user} /></Suspense>
         </div>}
         {tabs.length > 1 && <div className="subtabs segmented" role="tablist" aria-label={`${page} sections`}>
           {tabs.map(t => <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'selected' : ''} onClick={() => setPage(`${nav.slug}/${t.id}`)}>{t.label}</button>)}</div>}
         {page === 'Overview' && <><StatCards d={d} go={setPage} /><div className="chart-layout"><ActivityPanel d={d} /><HealthPanel d={d} error={error} go={setPage} /></div><EventsPanel d={d} now={now} /></>}
         {page === 'Resources' && <><StatCards d={d} go={setPage} /><ActivityPanel d={d} /><ProcessesPanel d={d} /><GpuPanel d={d} /></>}
-        {page === 'Storage' && <StoragePanel d={d} />}
-        {page === 'Traffic' && <TrafficPanel token={d?.token} />}
-        {page === 'Services' && (tab === 'containers' ? <ContainersPanel d={d} busy={busy} pending={pending} full onAction={(id, act) => action('docker', id, act, containers.find(c => c.ID === id)?.Names)}
+        {page === 'Storage' && <Suspense fallback={pageFallback}><StoragePanel d={d} /></Suspense>}
+        {page === 'Traffic' && <Suspense fallback={pageFallback}><TrafficPanel token={d?.token} /></Suspense>}
+        {page === 'Services' && <Suspense fallback={pageFallback}>{(tab === 'containers' ? <ContainersPanel d={d} busy={busy} pending={pending} full onAction={(id, act) => action('docker', id, act, containers.find(c => c.ID === id)?.Names)}
           onConfirm={async (c, act) => { if (await ask({title: `${act === 'stop' ? 'Stop' : 'Restart'} ${c.Names}?`, body: `This interrupts whatever is running in the container. ${act === 'stop' ? 'It stays stopped until you start it again.' : 'It should be back within a few seconds.'}`, confirm: act === 'stop' ? 'Stop container' : 'Restart container', destructive: act === 'stop'})) action('docker', c.ID, act, c.Names); }} />
-          : <PowerPanel mode="services" token={d?.token} />)}
-        {page === 'AI & terminals' && <>{has('ai') && <AiLimitsPanel now={now} refreshTick={refreshTick} />}{has('ai') && <AiPanel d={d} detailed busy={busy} pending={pending} onAgent={agentAction} />}{has('ai') && !!d?.models.length && <ModelsPanel d={d} />}{has('tmux') && <TmuxPanel d={d} now={now} busy={busy} pending={pending} onOpen={n => action('tmux', n, 'capture')} onCreate={() => setCreating(true)} onKill={killSession} />}</>}
-        {page === 'Power' && <>{tab === 'usage' && <EnergyPanel live={d?.energy} />}{tab === 'save' && <><PowerProfilePanel token={d?.token} now={now} /><AdvisorPanel go={setPage} /></>}{tab === 'sleep' && <PowerPanel mode="settings" token={d?.token} />}</>}
-        {page === 'Host' && <><UpdatePanel token={d?.token} now={now} autoStart={updateReq} /><HostDetails d={d} uptime={uptime} /><FeaturesPanel features={d?.features} /></>}
+          : <PowerPanel mode="services" token={d?.token} />)}</Suspense>}
+        {page === 'AI & terminals' && <>{has('ai') && <Suspense fallback={pageFallback}><AiLimitsPanel now={now} refreshTick={refreshTick} /></Suspense>}{has('ai') && <AiPanel d={d} detailed busy={busy} pending={pending} onAgent={agentAction} />}{has('ai') && !!d?.models.length && <ModelsPanel d={d} />}{has('tmux') && <TmuxPanel d={d} now={now} busy={busy} pending={pending} onOpen={n => action('tmux', n, 'capture')} onCreate={() => setCreating(true)} onKill={killSession} />}</>}
+        {page === 'Power' && <Suspense fallback={pageFallback}>{tab === 'usage' && <EnergyPanel live={d?.energy} />}{tab === 'save' && <><PowerProfilePanel token={d?.token} now={now} /><AdvisorPanel go={setPage} /></>}{tab === 'sleep' && <PowerPanel mode="settings" token={d?.token} />}</Suspense>}
+        {page === 'Host' && <><Suspense fallback={pageFallback}><UpdatePanel token={d?.token} now={now} autoStart={updateReq} /></Suspense><HostDetails d={d} uptime={uptime} /><Suspense fallback={null}><FeaturesPanel features={d?.features} /></Suspense></>}
         <footer className="page-footer"><span><span className="tiny-dot" /> {error ? 'Readings may be stale' : 'Direct from your machine. No cloud required.'}</span>
           <span className="hide-sm">Press <kbd>1</kbd>–<kbd>{pages.length}</kbd> to switch pages · <kbd>R</kbd> to refresh</span></footer>
       </div>
@@ -273,13 +332,13 @@ function MobileTabs({page, pages, go, alerts}: {page: PageName; pages: NavItem[]
   for (const p of pages) if (tabs.length < TABS.length && !tabs.some(t => t.name === p.name)) tabs.push({name: p.name, label: p.name.split(' ')[0]});
   const inTabs = tabs.some(t => t.name === page), more = NAV.find(n => n.name === page)!;
   return <nav className="mobile-tabs" aria-label="Pages">
-    {tabs.map(t => { const Icon = NAV.find(n => n.name === t.name)!.icon; return <button key={t.name} className={page === t.name ? 'on' : ''} aria-current={page === t.name ? 'page' : undefined} onClick={() => go(t.name)}><Icon size={19} /><span>{t.label}</span></button>; })}
+    {tabs.map(t => { const Icon = NAV.find(n => n.name === t.name)!.icon; return <button key={t.name} className={page === t.name ? 'on' : ''} aria-current={page === t.name ? 'page' : undefined} onPointerEnter={() => prefetchPage(t.name)} onTouchStart={() => prefetchPage(t.name)} onClick={() => go(t.name)}><Icon size={19} /><span>{t.label}</span></button>; })}
     <button className={inTabs ? '' : 'on'} onClick={() => setOpenMobile(true)} aria-label="More pages">{inTabs ? <Menu size={19} /> : <more.icon size={19} />}<span>{inTabs ? 'More' : more.name.split(' ')[0]}</span>{alerts > 0 && <em>{alerts}</em>}</button>
   </nav>;
 }
-function NavButton({active, onClick, children}: {active: boolean; onClick: () => void; children: React.ReactNode}) {
+function NavButton({active, onClick, onPrefetch, children}: {active: boolean; onClick: () => void; onPrefetch: () => void; children: React.ReactNode}) {
   const {isMobile, setOpenMobile} = useSidebar();
-  return <SidebarMenuButton isActive={active} className="nav-button" onClick={() => { onClick(); if (isMobile) setOpenMobile(false); }}>{children}</SidebarMenuButton>;
+  return <SidebarMenuButton isActive={active} className="nav-button" onPointerEnter={onPrefetch} onFocus={onPrefetch} onClick={() => { onClick(); if (isMobile) setOpenMobile(false); }}>{children}</SidebarMenuButton>;
 }
 function TerminalOutput({text}: {text: string}) {
   const ref = useRef<HTMLPreElement>(null);

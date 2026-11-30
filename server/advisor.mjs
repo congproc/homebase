@@ -2,6 +2,7 @@ import {execFile} from 'node:child_process';
 import {readdir, readFile} from 'node:fs/promises';
 import {getDesktop} from './desktop.mjs';
 import {readEnergy} from './energy.mjs';
+import {recentNvidia} from './gpu.mjs';
 import {getPowerProfile} from './powerprofile.mjs';
 import {getPowerState} from './services.mjs';
 
@@ -44,14 +45,35 @@ export function advise(f) {
   return items.sort((a, b) => order[a.status] - order[b.status] || (b.watts ?? 0) - (a.watts ?? 0));
 }
 
+let bootFacts = null, adviceCache = {at: 0, value: null}, adviceInflight = null;
+// CPU vendor and the boot-time ASPM log never change while running; idle-state `disable` flags can, so deepestIdle() stays live.
+const readBootFacts = () => (bootFacts ??= Promise.all([
+  text('/proc/cpuinfo').then(s => s.match(/vendor_id\s*:\s*(\S+)/)?.[1] || ''),
+  exec('journalctl', ['-k', '-b', '--no-pager', '-o', 'cat', '--grep', 'FADT indicates ASPM is unsupported|OS doesn.t have ASPM control']),
+]).then(([vendor, aspmLog]) => ({vendor, aspmLog})));
+
+async function readDisplayMap() {
+  const recent = recentNvidia(15000);
+  if (recent && recent.every(g => g.displayActive !== null)) {
+    return Object.fromEntries(recent.map((g, i) => [String(g.smiIndex ?? i), g.displayActive]));
+  }
+  const display = await exec('nvidia-smi', ['--query-gpu=index,display_active', '--format=csv,noheader']);
+  return Object.fromEntries(display.split('\n').filter(Boolean).map(l => { const [i, a] = l.split(',').map(s => s.trim()); return [i, a === 'Enabled']; }));
+}
+
 export async function getAdvice() {
-  const [energy, profile, desktop, sleep, idle, aspm, cpuinfo, display, aspmLog] = await Promise.all([
-    readEnergy().catch(() => null), getPowerProfile().catch(() => null), getDesktop().catch(() => null), getPowerState().catch(() => null),
-    deepestIdle(), text('/sys/module/pcie_aspm/parameters/policy'), text('/proc/cpuinfo'),
-    exec('nvidia-smi', ['--query-gpu=index,display_active', '--format=csv,noheader']),
-    exec('journalctl', ['-k', '-b', '--no-pager', '-o', 'cat', '--grep', 'FADT indicates ASPM is unsupported|OS doesn.t have ASPM control']),
-  ]);
-  const displays = Object.fromEntries(display.split('\n').filter(Boolean).map(l => { const [i, a] = l.split(',').map(s => s.trim()); return [i, a === 'Enabled']; }));
-  const watts = energy?.available ? energy.watts : null;
-  return {items: advise({watts, profileMode: profile?.settings.mode ?? 'off', desktop, sleep: sleep?.installed ? sleep.config : null, idle, aspm, aspmFirmwareOnly: !!aspmLog, vendor: cpuinfo.match(/vendor_id\s*:\s*(\S+)/)?.[1] || '', gpus: (profile?.system.gpus || []).map(g => ({...g, display: !!displays[g.index]}))}), watts, pricePerKwh: energy?.pricePerKwh ?? null, currency: energy?.currency || ''};
+  const now = Date.now();
+  if (adviceCache.value && now - adviceCache.at < 10000) return adviceCache.value;
+  if (adviceInflight) return adviceInflight;
+  adviceInflight = (async () => {
+    const [energy, profile, desktop, sleep, facts, idle, aspm, displays] = await Promise.all([
+      readEnergy().catch(() => null), getPowerProfile().catch(() => null), getDesktop().catch(() => null), getPowerState().catch(() => null),
+      readBootFacts(), deepestIdle(), text('/sys/module/pcie_aspm/parameters/policy'), readDisplayMap(),
+    ]);
+    const watts = energy?.available ? energy.watts : null;
+    const value = {items: advise({watts, profileMode: profile?.settings.mode ?? 'off', desktop, sleep: sleep?.installed ? sleep.config : null, idle, aspm, aspmFirmwareOnly: !!facts.aspmLog, vendor: facts.vendor, gpus: (profile?.system.gpus || []).map(g => ({...g, display: !!displays[g.index]}))}), watts, pricePerKwh: energy?.pricePerKwh ?? null, currency: energy?.currency || ''};
+    adviceCache = {at: Date.now(), value};
+    return value;
+  })().finally(() => { adviceInflight = null; });
+  return adviceInflight;
 }

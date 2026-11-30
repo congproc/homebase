@@ -3,7 +3,7 @@ import {Ban, Bell, BellOff, Bot, Check, Eye, Globe, KeyRound, Laptop, LogOut, Mo
 import {toast} from 'sonner';
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow, useConfirm} from './components/ui';
 import {Empty, Panel, Pill, Skeleton} from './components/panels';
-import {ago, apiPost, bytes} from './lib/format';
+import {ago, apiPost, bytes, getCached, setCached} from './lib/format';
 
 type Device = {key: string; sessions: string[]; currentSession: string | null; signIns: number; device: string; browser: string; kind: string; bot: boolean; ua: string; name: string | null; ips: string[]; source: string; firstAt: number; lastAt: number; pageViews: number; requests: number; bytes: number; lastPath: string; status: 'signed-in' | 'signed-out' | 'visitor'; online: boolean; blocked: boolean; rotatingIp: boolean};
 type Control = {revoked: {sid: string; at: string; label?: string; group?: string}[]; blocked: {ip: string; at: string; label?: string}[]; revokedBefore: string | null; error?: string};
@@ -37,19 +37,29 @@ function Bars({series, metric, bucketMs}: {series: Traffic['series']; metric: Me
 export default function TrafficPanel({token}: {token?: string}) {
   const ask = useConfirm();
   const [site, setSite] = useState(''), [range, setRange] = useState('24h'), [metric, setMetric] = useState<Metric>('visitors');
-  const [data, setData] = useState<Traffic | null>(null), [unconfigured, setUnconfigured] = useState<string | null>(null), [alerts, setAlerts] = useState<Alerts | null>(null);
+  const trafficUrl = `/api/traffic?site=${encodeURIComponent(site)}&range=${range}`;
+  const [data, setData] = useState<Traffic | null>(() => getCached<Traffic>(trafficUrl));
+  const [unconfigured, setUnconfigured] = useState<string | null>(null);
+  const [alerts, setAlerts] = useState<Alerts | null>(() => getCached<Alerts>('/api/alerts'));
   const [error, setError] = useState(''), [busy, setBusy] = useState(false), [showBots, setShowBots] = useState(false), [allAlerts, setAllAlerts] = useState(false), [now, setNow] = useState(() => Date.now());
 
   const refresh = useCallback(async () => {
     try {
-      const [t, a] = await Promise.all([fetch(`/api/traffic?site=${encodeURIComponent(site)}&range=${range}`), fetch('/api/alerts')]);
+      const [t, a] = await Promise.all([fetch(trafficUrl), fetch('/api/alerts')]);
       if (!t.ok) throw Error('Unable to load traffic');
       const next = await t.json() as Traffic | {configured: false; configPath: string};
-      if (!next.configured) { setUnconfigured(next.configPath); setData(null); } else { setUnconfigured(null); setData(next); }
-      if (a.ok) setAlerts(await a.json()); setError(''); setNow(Date.now());
+      if (!next.configured) { setUnconfigured(next.configPath); setData(null); } else { setUnconfigured(null); setCached(trafficUrl, next); setData(next); }
+      if (a.ok) setAlerts(setCached('/api/alerts', await a.json() as Alerts)); setError(''); setNow(Date.now());
     } catch (e) { setError((e as Error).message); }
-  }, [site, range]);
-  useEffect(() => { const f = setTimeout(refresh, 0), t = setInterval(() => { if (!document.hidden) refresh(); }, 15000); return () => { clearTimeout(f); clearInterval(t); }; }, [refresh]);
+  }, [trafficUrl]);
+  useEffect(() => {
+    const cached = getCached<Traffic>(trafficUrl);
+    if (cached) setData(cached);
+    const f = setTimeout(refresh, 0), t = setInterval(() => { if (!document.hidden) refresh(); }, 15000);
+    const onVis = () => { if (!document.hidden) refresh(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => { clearTimeout(f); clearInterval(t); document.removeEventListener('visibilitychange', onVis); };
+  }, [refresh, trafficUrl]);
 
   const d = data && (!site || data.site.id === site) && data.range === range ? data : null, t = d?.totals;
   const own = new Set(data?.ownIps || []), blockedSet = new Set((data?.control.blocked || []).map(b => b.ip)), revokedSet = new Set((data?.control.revoked || []).map(r => r.sid));
