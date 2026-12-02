@@ -43,7 +43,8 @@ async function rootIntegration() {
   }));
   return {installed: true, outdated: checks.filter(Boolean), command: config.setupCommand};
 }
-const logTail = async () => (await readFile(LOG, 'utf8').catch(() => '')).replace(ANSI, '').trim().split('\n').slice(-15).join('\n');
+const readUpdateLog = async () => (await readFile(LOG, 'utf8').catch(() => '')).replace(ANSI, '').trim();
+const logTail = async () => (await readUpdateLog()).split('\n').slice(-15).join('\n');
 const git = args => exec('git', ['-C', ROOT, ...args], {timeout: 10000}).then(r => r.stdout.trim());
 async function gitBlocker() {
   try {
@@ -60,9 +61,12 @@ export const updateAvailable = () => !!latest && compareVersions(latest.version,
 
 export async function updateStatus() {
   if (job?.state === 'installing') {
-    const exit = (await logTail()).match(/^homebase-update-exit=(\d+)$/m);
-    if (exit && exit[1] !== '0') job = {...job, state: 'failed', error: 'The installer failed; the previous version is still running.'};
-    else if (exit) job = {...job, state: 'done'};
+    const log = await readUpdateLog();
+    const exit = log.match(/(?:^|\n)homebase-update-exit=(\d+)$/);
+    if (exit && exit[1] !== '0') {
+      const fix = log.match(/^--- Homebase 2\.0 needs a one-time sudo step ---\n([^\n]+)\n[\s\S]*?^--- end ---$/m)?.[1].trim();
+      job = {...job, state: 'failed', error: fix || 'The installer failed. See update log.'};
+    } else if (exit) job = {...job, state: 'done'};
     else if (Date.now() - job.at > 300000) job = {...job, state: 'failed', error: 'The update did not finish within 5 minutes.'};
   }
   const [blocked, rootInt, log] = await Promise.all([

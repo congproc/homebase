@@ -54,7 +54,9 @@ Re-running `install.sh` upgrades in place and keeps your settings. Remove with `
 
 ### Upgrading to 2.0
 
-Homebase 2.0 moves Tailscale Serve from `http://127.0.0.1:PORT` to a private Unix socket. The installer attempts to migrate the old target during an update. Serve needs a Tailscale release with `unix:` target support. Version 1.104 is verified to work, and 1.80.3 lacks support. Upgrade Tailscale if needed, then re-run `./install.sh --tailscale`.
+Homebase 2.0 moves Tailscale Serve from `http://127.0.0.1:PORT` to a private Unix socket. The installer migrates existing Serve setups, including those configured through systemd drop-ins. Tailscale requires sudo once to set the socket target. Version 1.104 supports `unix:` targets, and 1.80.3 lacks support. Upgrade Tailscale if needed.
+
+If the dashboard update cannot set the socket target, it stops before installing or restarting Homebase. Look for the recovery command in the dashboard or in `~/.local/state/homebase/update.log`. Run the installer in a terminal on the server so it can prompt for your sudo password.
 
 If a tailnet request gets `403` after an update, check `~/.local/state/homebase/update.log` for the recovery command. On the server, run once for the default runtime socket:
 
@@ -62,7 +64,7 @@ If a tailnet request gets `403` after an update, check `~/.local/state/homebase/
 sudo tailscale serve --bg --https=8443 "unix:${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/homebase/serve.sock"
 ```
 
-Use the actual `tailscale.socket` path if configured, or `$HOME/.local/state/homebase/serve.sock` if the runtime directory is unavailable. To let your account manage Serve, run `sudo tailscale set --operator="$USER"` once and re-run `./install.sh --tailscale` as that user.
+Use the actual `tailscale.socket` path if configured, or `$HOME/.local/state/homebase/serve.sock` if the runtime directory is unavailable.
 
 To roll back, re-run the Homebase **1.17** installer with `--tailscale` to point Serve back to `http://127.0.0.1:PORT` using the configured port.
 

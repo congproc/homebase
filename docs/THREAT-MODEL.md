@@ -61,10 +61,10 @@ Host telemetry, storage paths, Docker logs, tmux captures, and traffic records c
 
 The private socket is the trust anchor. Serve overwrites `X-Forwarded-Host` and can rewrite `Host` to `localhost` for `unix:` targets. Homebase uses the forwarded host only on that socket. Socket setup checks the parent directory's ownership and symlink status, removes stale socket entries, and refuses to replace regular files (`server/access.mjs:49-71`, `server/serve-socket.mjs:6-31`).
 
-The installer attempts to replace an existing TCP Serve target directly. If it fails, the previous proxy configuration remains in place, the upgraded agent denies remote-host TCP requests, and the recovery block appears in the installer output and the in-app `~/.local/state/homebase/update.log` (`install.sh:62-107`, `server/access.mjs:50`, `server/update.mjs:13,100-116`).
+The installer detects existing Serve setups in Homebase configuration and systemd drop-ins. It replaces the TCP Serve target before installing files, rewriting the unit, or restarting the service. If it cannot set the target, the previous proxy configuration and running agent remain in place, and the recovery command appears in the installer output and in the dashboard's `~/.local/state/homebase/update.log`.
 
 - Serve needs a version with `unix:` targets. Version 1.104 is verified and 1.80.3 lacks support. After upgrading Tailscale, re-run `./install.sh --tailscale`.
-- For a permissions failure, run `sudo tailscale serve --bg --https=8443 unix:<socket>` with the actual `tailscale.socket` path. The operator alternative is `sudo tailscale set --operator="$USER"`, then `./install.sh --tailscale` as that user.
+- Setting the socket target needs sudo once. Run the recovery command from a terminal on the server so the installer can prompt for the sudo password.
 - To roll back, run the Homebase 1.17 installer with `--tailscale` to repoint Serve to `http://127.0.0.1:PORT` using the configured port.
 
 ### 3.2 Role and audit boundary (T-05, T-06)
