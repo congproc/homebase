@@ -399,3 +399,173 @@ test('createAiLimits caches results, persists state without secrets, and reports
   await tracker.get({refresh: true});
   assert.equal(calls, 2);
 });
+
+test('a hung provider times out while the other providers collect successfully', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'hb-ai-timeout-'));
+  const stateFile = join(home, 'state.json');
+  const tokens = {codex: 'fake-codex-token', claude: 'fake-claude-token', antigravity: 'fake-antigravity-token'};
+  for (const [dir, file, auth] of [
+    ['.codex', 'auth.json', {tokens: {access_token: tokens.codex}}],
+    ['.claude', '.credentials.json', {claudeAiOauth: {accessToken: tokens.claude}}],
+    ['.gemini/antigravity-cli', 'antigravity-oauth-token', {token: {access_token: tokens.antigravity}}],
+  ]) {
+    await mkdir(join(home, dir), {recursive: true});
+    await writeFile(join(home, dir, file), JSON.stringify(auth));
+  }
+
+  const claudeStarted = Promise.withResolvers();
+  const codexRead = Promise.withResolvers();
+  const antigravityRead = Promise.withResolvers();
+  const hung = Promise.withResolvers();
+  let clockNow = NOW;
+  const apiResponse = body => ({ok: true, status: 200, json: async () => body});
+  const tracker = createAiLimits({
+    home, stateFile, cacheMs: 0, now: () => clockNow, random: () => 1,
+    fetchImpl: async url => {
+      if (url.includes('anthropic.com')) {
+        if (clockNow === NOW) return apiResponse({five_hour: {utilization: 50}});
+        claudeStarted.resolve();
+        return hung.promise;
+      }
+      if (url.endsWith('/usage')) {
+        return {ok: true, json: async () => {
+          if (clockNow !== NOW) codexRead.resolve();
+          return {rate_limit: {primary_window: {used_percent: 20}}};
+        }};
+      }
+      if (url.endsWith(':retrieveUserQuotaSummary')) {
+        return {ok: true, json: async () => {
+          if (clockNow !== NOW) antigravityRead.resolve();
+          return {groups: [{buckets: [{window: '5h', remainingFraction: 0.65}]}]};
+        }};
+      }
+      return {ok: false, status: 404};
+    },
+  });
+  const first = await tracker.get();
+  assert.ok(first.agents.every(a => a.available));
+
+  const timeout = AbortSignal.timeout;
+  const integrationTimeouts = [];
+  t.mock.method(AbortSignal, 'timeout', ms => {
+    if (ms !== 15000) return timeout(ms);
+    const controller = new AbortController();
+    integrationTimeouts.push(controller);
+    return controller.signal;
+  });
+  clockNow += 1000;
+  const refresh = tracker.get();
+  await Promise.all([claudeStarted.promise, codexRead.promise, antigravityRead.promise]);
+
+  // Claude is first in the tracker order and receives the first integration signal.
+  const [claudeTimeout] = integrationTimeouts;
+  if (claudeTimeout) claudeTimeout.abort(new DOMException('Timed out', 'TimeoutError'));
+  else hung.resolve({ok: false, status: 503});
+  const {agents} = await refresh;
+  const [claude, codex, antigravity] = agents;
+  assert.equal(claude.available, false);
+  assert.deepEqual(claude.windows, []);
+  assert.equal(claude.note, 'timeout');
+  assert.deepEqual(claude.health, {
+    state: 'unavailable', source: 'none', asOf: null, failures: 1,
+    reason: 'timeout', nextAttemptAt: clockNow + 600000,
+  });
+  assert.deepEqual([codex, antigravity].map(a => [a.agent, a.health.state, a.health.source, a.windows[0].usedPercent]), [
+    ['codex', 'healthy', 'live', 20],
+    ['antigravity', 'healthy', 'live', 35],
+  ]);
+
+  const savedText = await readFile(stateFile, 'utf8');
+  for (const token of Object.values(tokens)) assert.equal(savedText.includes(token), false);
+  assert.equal(JSON.parse(savedText).lastGood.claude.windows[0].usedPercent, 50);
+});
+
+test('provider backoff uses persisted readings and health ages from degraded to stale', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'hb-ai-backoff-'));
+  await mkdir(join(home, '.claude'));
+  await writeFile(join(home, '.claude', '.credentials.json'), JSON.stringify({claudeAiOauth: {accessToken: 'fake-token'}}));
+  let clockNow = NOW;
+  let status = 200;
+  let calls = 0;
+  const options = {
+    home, stateFile: join(home, 'state.json'), installedAgents: async () => ['claude'],
+    cacheMs: 2, now: () => clockNow, random: () => 1,
+    fetchImpl: async () => {
+      calls++;
+      return {ok: status === 200, status, json: async () => ({five_hour: {utilization: 61}})};
+    },
+  };
+  await createAiLimits(options).get();
+  const tracker = createAiLimits(options);
+  const read = async () => (await tracker.get()).agents[0];
+
+  clockNow += 180000;
+  status = 429;
+  const degraded = await read();
+  assert.equal(degraded.windows[0].usedPercent, 61);
+  assert.equal(Object.hasOwn(degraded, '_backoff'), false);
+  assert.deepEqual(degraded.health, {
+    state: 'degraded', source: 'cache', asOf: NOW, failures: 1,
+    reason: 'Usage API returned HTTP 429', nextAttemptAt: clockNow + 600000,
+  });
+
+  clockNow = degraded.health.nextAttemptAt - 2;
+  const skipped = await read();
+  assert.equal(calls, 2);
+  assert.equal(skipped.windows[0].usedPercent, 61);
+  assert.equal(skipped.note, 'Waiting briefly after a recent API error');
+  assert.deepEqual(skipped.health, degraded.health);
+
+  clockNow += 2;
+  assert.equal((await read()).health.failures, 2);
+  assert.equal(calls, 3);
+  clockNow = NOW + 30 * 60000;
+  assert.equal((await read()).health.state, 'degraded');
+  clockNow++;
+  assert.equal(tracker.status()[0].health.state, 'stale');
+  assert.equal((await read()).health.state, 'stale');
+  assert.equal(calls, 3);
+});
+
+test('status omits unavailable providers and retains measured zero usage', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'hb-ai-status-'));
+  await mkdir(join(home, '.claude'));
+  await writeFile(join(home, '.claude', '.credentials.json'), JSON.stringify({claudeAiOauth: {accessToken: 'fake-token'}}));
+  const tracker = createAiLimits({
+    home,
+    fetchImpl: async () => ({ok: true, json: async () => ({five_hour: {utilization: 0}})}),
+  });
+  const {agents} = await tracker.get();
+  assert.deepEqual(agents.filter(a => !a.available).map(a => a.agent), ['codex', 'antigravity']);
+  assert.deepEqual(tracker.status().map(a => [a.agent, a.maxPercent]), [['claude', 0]]);
+});
+
+test('authentication fallbacks are rechecked and backoff without persisted data stays unavailable', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'hb-ai-recheck-'));
+  await mkdir(join(home, '.claude'));
+  await writeFile(join(home, '.claude', '.credentials.json'), JSON.stringify({claudeAiOauth: {accessToken: 'fake-token'}}));
+  let status = 401;
+  let calls = 0;
+  const tracker = createAiLimits({
+    home, installedAgents: async () => ['claude'], cacheMs: 0, now: () => NOW, random: () => 1,
+    fetchImpl: async () => {
+      calls++;
+      return {ok: false, status};
+    },
+  });
+  const expired = (await tracker.get()).agents[0];
+  assert.match(expired.note, /expired/i);
+  assert.equal(expired.health.failures, 0);
+  assert.equal(expired.health.nextAttemptAt, null);
+
+  status = 503;
+  const failed = (await tracker.get()).agents[0];
+  assert.equal(calls, 2);
+  assert.equal(failed.health.failures, 1);
+  const skipped = (await tracker.get()).agents[0];
+  assert.equal(calls, 2);
+  assert.equal(skipped.available, false);
+  assert.deepEqual(skipped.windows, []);
+  assert.equal(skipped.note, 'Waiting briefly after a recent API error');
+  assert.deepEqual(tracker.status(), []);
+});

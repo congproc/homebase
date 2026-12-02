@@ -2,12 +2,14 @@ import {mkdir, open, readdir, readFile, rename, stat, writeFile} from 'node:fs/p
 import {randomBytes} from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
+import {createIntegration} from './integration.mjs';
 
 export const TRACKED_AGENTS = ['claude', 'codex', 'antigravity'];
 export const DEFAULT_WARN_AT = [80, 95];
 
 const DAY = 86400000, HOUR = 3600000, KEEP_MS = 7 * DAY, MAX_POINTS = 500, SAMPLE_GAP_MS = 600000;
 const CACHE_MS = 180000, FORCE_COOLDOWN_MS = 10000, BACKOFF_MS = 600000, API_TIMEOUT_MS = 10000, TAIL_BYTES = 262144, TOKEN_MARGIN_MS = 30000;
+const STALE_AFTER_MS = 30 * 60 * 1000;
 
 const round1 = v => Math.round(v * 10) / 10;
 const clampPct = v => round1(Math.min(100, Math.max(0, Number(v) || 0)));
@@ -180,6 +182,12 @@ function hydrateCached(lastGood, now, warnAt, note) {
   return {...lastGood, available: true, source: 'cache', stale: true, level: worstLevel(windows), windows, resetCredits, note};
 }
 
+function resultHealthState(result, t) {
+  if (!result.available) return 'unavailable';
+  if (result.source !== 'cache' && !result.stale) return 'healthy';
+  return t - (result.asOf ?? 0) > STALE_AFTER_MS ? 'stale' : 'degraded';
+}
+
 export async function readCodexLocalLimits({home = os.homedir(), now = Date.now(), maxFiles = 15, warnAt = DEFAULT_WARN_AT} = {}) {
   const base = path.join(home, '.codex', 'sessions'), candidates = [];
   const dir = async (p, re) => (await readdir(p).catch(() => [])).filter(x => re.test(x)).sort().reverse();
@@ -295,11 +303,14 @@ async function hasLocalFootprint(home, agent) {
   return false;
 }
 
-export function createAiLimits({home = os.homedir(), config = {}, fetchImpl = fetch, stateFile = path.join(home, '.local/state/homebase/ai-limits.json'), installedAgents = async () => TRACKED_AGENTS, every = 300000, cacheMs = CACHE_MS, now = () => Date.now()} = {}) {
+export function createAiLimits({home = os.homedir(), config = {}, fetchImpl = fetch, stateFile = path.join(home, '.local/state/homebase/ai-limits.json'), installedAgents = async () => TRACKED_AGENTS, every = 300000, cacheMs = CACHE_MS, now = () => Date.now(), random = Math.random} = {}) {
   const enabled = config.enabled !== false, warnAt = Array.isArray(config.warnAt) && config.warnAt.length === 2 ? config.warnAt : DEFAULT_WARN_AT;
-  const readers = {codex: [readCodexLimits, config.codexApi !== false], claude: [readClaudeLimits, config.claudeApi !== false], antigravity: [readAntigravityLimits, config.antigravityApi !== false]};
   let persisted = null, current = {enabled, updatedAt: null, warnAt, agents: []}, inflight = null, lastFetchAt = 0, saving = Promise.resolve(), timer = null;
-  const backoffUntil = new Map();
+  const providers = {
+    codex: createProvider('codex', readCodexLimits, config.codexApi !== false),
+    claude: createProvider('claude', readClaudeLimits, config.claudeApi !== false),
+    antigravity: createProvider('antigravity', readAntigravityLimits, config.antigravityApi !== false),
+  };
 
   async function loadState() {
     if (persisted) return persisted;
@@ -314,40 +325,79 @@ export function createAiLimits({home = os.homedir(), config = {}, fetchImpl = fe
     });
     saving = job.catch(() => {}); return job;
   }
-  async function readOne(agent, t, force, st) {
-    const lastGood = st.lastGood[agent] || null;
-    if (!force && (backoffUntil.get(agent) || 0) > t && lastGood) return hydrateCached(lastGood, t, warnAt, 'Waiting briefly after a recent API error');
-    const entry = readers[agent]; if (!entry) return null;
-    const result = await entry[0]({home, apiEnabled: entry[1], fetchImpl, now: t, lastGood, warnAt});
-    if (result._backoff) backoffUntil.set(agent, t + BACKOFF_MS); else backoffUntil.delete(agent);
-    delete result._backoff;
-    if (result.available && result.source !== 'cache') {
-      st.lastGood[agent] = {agent: result.agent, plan: result.plan, asOf: result.asOf, extra: result.extra, ...(result.resetCredits ? {resetCredits: result.resetCredits} : {}), windows: result.windows.map(({forecast: _f, ...w}) => w)};
-    }
-    const history = {};
-    for (const w of result.windows) {
-      const k = `${agent}:${w.id}`;
-      if (result.available && !result.stale) st.history[k] = appendSample(st.history[k], {at: result.asOf ?? t, usedPercent: w.usedPercent, resetsAt: w.resetsAt}, t);
-      const pts = (st.history[k] || []).filter(p => t - p.at <= KEEP_MS);
-      history[w.id] = pts; w.forecast = computeBurnRate(pts, w, t);
-    }
-    return {...result, history};
+  function createProvider(agent, read, apiEnabled) {
+    let collected = false;
+    const integration = createIntegration({
+      name: agent,
+      collect: () => {
+        collected = true;
+        return read({home, apiEnabled, fetchImpl, now: now(), lastGood: persisted.lastGood[agent] ?? null, warnAt});
+      },
+      timeoutMs: API_TIMEOUT_MS + 5000,
+      baseBackoffMs: BACKOFF_MS,
+      maxBackoffMs: HOUR,
+      failureThreshold: 3,
+      staleAfterMs: STALE_AFTER_MS,
+      softFailure: r => r?._backoff ? (r.note || 'backoff') : null,
+      now,
+      random,
+    });
+
+    return async function readOne(t, force, st) {
+      collected = false;
+      const {value, health: {failures, reason, nextAttemptAt}} = await integration.run({force});
+      let reading;
+      if (!collected) {
+        const note = 'Waiting briefly after a recent API error';
+        reading = hydrateCached(st.lastGood[agent], t, warnAt, note) || emptyResult(agent, null, note);
+      } else if (!value || (failures > 0 && !value._backoff)) {
+        // On hard failure the primitive can return its previous value.
+        reading = emptyResult(agent, null, reason);
+      } else {
+        reading = value;
+      }
+
+      const {_backoff, ...result} = reading;
+      const asOf = result.asOf ?? null;
+      const source = !result.available ? 'none' : result.source === 'cache' ? 'cache' : 'live';
+      const health = {state: resultHealthState(result, t), source, asOf, failures, reason, nextAttemptAt};
+      if (!collected) return {...result, health};
+
+      if (result.available && result.source !== 'cache') {
+        st.lastGood[agent] = {agent: result.agent, plan: result.plan, asOf: result.asOf, extra: result.extra, ...(result.resetCredits ? {resetCredits: result.resetCredits} : {}), windows: result.windows.map(({forecast: _f, ...w}) => w)};
+      }
+      const history = {};
+      const windows = result.windows.map(w => {
+        const k = `${agent}:${w.id}`;
+        if (result.available && !result.stale) st.history[k] = appendSample(st.history[k], {at: asOf ?? t, usedPercent: w.usedPercent, resetsAt: w.resetsAt}, t);
+        const pts = (st.history[k] || []).filter(p => t - p.at <= KEEP_MS);
+        history[w.id] = pts;
+        return {...w, forecast: computeBurnRate(pts, w, t)};
+      });
+      return {...result, windows, history, health};
+    };
   }
   async function refreshAll(force = false) {
     if (!enabled) return (current = {enabled: false, updatedAt: now(), warnAt, agents: []});
     const t = now();
-    if (!force && current.updatedAt && t - lastFetchAt < cacheMs) return current;
-    if (force && current.updatedAt && t - lastFetchAt < FORCE_COOLDOWN_MS) return current;
+    if (current.updatedAt && t - lastFetchAt < (force ? FORCE_COOLDOWN_MS : cacheMs)) {
+      const agents = current.agents.map(a => {
+        const state = resultHealthState(a, t);
+        return a.health.state === state ? a : {...a, health: {...a.health, state}};
+      });
+      if (agents.some((a, i) => a !== current.agents[i])) current = {...current, agents};
+      return current;
+    }
     const st = await loadState(), detected = new Set(await installedAgents().catch(() => TRACKED_AGENTS)), active = [];
     for (const a of TRACKED_AGENTS) if (detected.has(a) || await hasLocalFootprint(home, a)) active.push(a);
-    const agents = (await Promise.all(active.map(a => readOne(a, t, force, st)))).filter(Boolean);
+    const agents = await Promise.all(active.map(a => providers[a](t, force, st)));
     lastFetchAt = t; current = {enabled: true, updatedAt: t, warnAt, agents};
     await saveState().catch(() => {}); return current;
   }
   const get = ({refresh = false} = {}) => inflight ? (refresh ? inflight.then(() => get({refresh: true})) : inflight) : (inflight = refreshAll(refresh).finally(() => { inflight = null; }));
   const status = () => !enabled ? [] : current.agents.filter(a => a.available).map(a => {
-    const ws = applyWindowResets(a.windows, now(), warnAt), top = [...ws].sort((x, y) => y.usedPercent - x.usedPercent)[0] || null;
-    return {agent: a.agent, level: worstLevel(ws), maxPercent: top?.usedPercent ?? 0, topWindow: top ? {id: top.id, label: top.label, group: top.group || null, usedPercent: top.usedPercent, resetsAt: top.resetsAt} : null, stale: a.stale};
+    const t = now(), ws = applyWindowResets(a.windows, t, warnAt), top = [...ws].sort((x, y) => y.usedPercent - x.usedPercent)[0] || null;
+    return {agent: a.agent, level: worstLevel(ws), maxPercent: top?.usedPercent ?? 0, topWindow: top ? {id: top.id, label: top.label, group: top.group || null, usedPercent: top.usedPercent, resetsAt: top.resetsAt} : null, stale: a.stale, health: {state: resultHealthState(a, t)}};
   });
   return {get, status, start() { if (enabled && !timer) { get().catch(() => {}); timer = setInterval(() => { get({refresh: true}).catch(() => {}); }, every); timer.unref(); } }, stop() { if (timer) { clearInterval(timer); timer = null; } }};
 }

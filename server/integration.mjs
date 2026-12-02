@@ -40,7 +40,7 @@ export function createIntegration({
   function recordFailure(failReason, finishedAt, overrideValue = null, isSoft = false) {
     failures += 1;
     reason = failReason;
-    if (openedAt === null && failures >= failureThreshold) openedAt = finishedAt;
+    if (failures >= failureThreshold) openedAt = finishedAt;
     const raw = baseBackoffMs === 0 ? 0 : Math.min(maxBackoffMs, baseBackoffMs * 2 ** (failures - 1));
     nextAttemptAt = finishedAt + Math.round(raw * (0.5 + random() / 2));
     return {value: isSoft ? (overrideValue ?? null) : (good?.value ?? null), health: buildHealth(finishedAt)};

@@ -489,3 +489,35 @@ test('two integrations maintain completely isolated state', async () => {
   assert.equal(a.health().name, 'alpha');
   assert.equal(b.health().name, 'beta');
 });
+
+test('a failed half-open trial restarts the force-blocked window', async () => {
+  let t = 1000;
+  let calls = 0;
+  const integ = createIntegration({
+    name: 'half-open',
+    baseBackoffMs: 1000,
+    failureThreshold: 2,
+    now: () => t,
+    random: () => 1,
+    collect: async () => {
+      calls++;
+      throw new Error('still down');
+    },
+  });
+
+  await integ.run();
+  t = (await integ.run({force: true})).health.nextAttemptAt;
+  assert.equal(integ.health().circuit, 'half-open');
+  const trial = await integ.run();
+  assert.equal(trial.health.circuit, 'open');
+  assert.equal(trial.health.failures, 3);
+
+  t += 999;
+  const blocked = await integ.run({force: true});
+  assert.equal(calls, 3);
+  assert.deepEqual(blocked, trial);
+
+  t++;
+  await integ.run({force: true});
+  assert.equal(calls, 4);
+});
