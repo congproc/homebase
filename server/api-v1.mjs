@@ -1,0 +1,83 @@
+export const PROTOCOL = Object.freeze({version: 1, min: 1});
+export const V1_GET = Object.freeze([
+  'identity', 'capabilities', 'status', 'power', 'energy', 'profile', 'advisor', 'desktop', 'machine',
+  'update', 'alerts', 'traffic', 'ai/limits', 'storage', 'storage/trash', 'storage/cleanup', 'storage/item', 'storage/tree',
+]);
+export const V1_POST = Object.freeze(['action', 'power', 'profile', 'traffic/control', 'alerts', 'update', 'machine', 'storage']);
+
+export function envelope({hostId, agentVersion, now}, data) {
+  return {protocol: PROTOCOL.version, hostId, agentVersion, generatedAt: now(), data};
+}
+
+export function errorEnvelope({hostId}, code, message) {
+  return {protocol: PROTOCOL.version, hostId, error: {code, message}};
+}
+
+const PREFIX = '/api/v1/';
+export function toLegacy(pathname) {
+  return pathname.startsWith(PREFIX) && pathname.length > PREFIX.length ? `/api/${pathname.slice(PREFIX.length)}` : null;
+}
+
+export function apiCapabilities(features) {
+  return [
+    'status', 'metrics', 'storage', 'services',
+    ...(features.ai?.on ? ['ai'] : []),
+    'power',
+    ...(features.energy?.on ? ['energy'] : []),
+    'events', 'actions',
+    ...(features.traffic?.on ? ['traffic'] : []),
+    'alerts', 'update',
+  ];
+}
+
+export function createV1Router({identity, agentVersion, platform, features, legacyGet, statusObject, legacyPost, checkToken, now = Date.now}) {
+  const hostId = identity?.hostId ?? null;
+  const context = {hostId, agentVersion, now};
+  const ok = data => ({status: 200, body: envelope(context, data)});
+  const fail = (status, code, message) => ({status, body: errorEnvelope(context, code, message)});
+
+  return {
+    async handle({method, pathname, url, headers, readBody}) {
+      if (!identity) return fail(500, 'internal', 'Host identity unavailable');
+      const legacyPath = toLegacy(pathname);
+      const suffix = legacyPath?.slice('/api/'.length);
+      const get = method === 'GET' && V1_GET.includes(suffix);
+      const post = method === 'POST' && V1_POST.includes(suffix);
+      if (!get && !post) return fail(404, 'not_found', 'Not found');
+
+      try {
+        if (suffix === 'identity') {
+          return {status: 200, body: {
+            hostId, displayName: identity.displayName, agentVersion, protocol: PROTOCOL, platform,
+            capabilities: apiCapabilities(features()), warnings: identity.warnings, time: now(),
+          }};
+        }
+        if (suffix === 'capabilities') {
+          const resolved = features();
+          return ok({features: resolved, api: apiCapabilities(resolved)});
+        }
+
+        let payload;
+        if (post) {
+          if (!checkToken(headers)) return fail(403, 'forbidden', 'Refresh the dashboard and try again');
+          if (headers['x-homebase-host'] !== hostId) return fail(409, 'wrong_host', 'X-Homebase-Host does not match this host');
+          const body = await readBody();
+          if (!body.ok) return fail(body.status, body.code, body.message);
+          payload = body.payload;
+        }
+
+        let data;
+        try {
+          if (post) data = await legacyPost(legacyPath, payload);
+          else if (suffix === 'status') data = await statusObject();
+          else data = await legacyGet(legacyPath, url);
+        } catch (error) {
+          return fail(400, 'bad_request', String(error?.message ?? error));
+        }
+        return ok(data);
+      } catch {
+        return fail(500, 'internal', 'Unable to complete request');
+      }
+    },
+  };
+}

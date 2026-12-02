@@ -57,6 +57,18 @@ test('every path starts with /api/v1/', () => {
   }
 });
 
+test('OpenAPI paths and HTTP methods match the v1 router', async () => {
+  const {V1_GET, V1_POST} = await import('../server/api-v1.mjs');
+  const paths = new Set([...V1_GET, ...V1_POST].map(suffix => `/api/v1/${suffix}`));
+  assert.deepEqual(new Set(Object.keys(doc.paths)), paths);
+
+  const methods = new Set([
+    ...V1_GET.map(suffix => `get /api/v1/${suffix}`),
+    ...V1_POST.map(suffix => `post /api/v1/${suffix}`),
+  ]);
+  assert.deepEqual(new Set(allOperations(doc).map(({method, path}) => `${method} ${path}`)), methods);
+});
+
 test('every operation declares a valid x-homebase-role and a unique operationId', () => {
   const seenIds = new Set();
   const ops = allOperations(doc);

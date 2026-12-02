@@ -1,5 +1,7 @@
 import {requestAccess, socketUid} from './access.mjs';
+import {createV1Router, errorEnvelope, V1_POST} from './api-v1.mjs';
 import {config, ROOT} from './config.mjs';
+import {loadIdentity} from './identity.mjs';
 import {prepareServeSocket, listenServeSocket} from './serve-socket.mjs';
 import {getPowerState, savePowerSettings} from './services.mjs';
 import {getTraffic, updateControl} from './traffic.mjs';
@@ -33,6 +35,11 @@ import {gzipSync} from 'node:zlib';
 const exec = promisify(execFile), token = randomBytes(32).toString('hex'), TOOLS = ['docker', 'tmux'];
 const run = async (bin, args = []) => { try { return {ok: true, output: (await exec(bin, args, {timeout: 6000, maxBuffer: 2 * 1024 * 1024})).stdout.trim()}; } catch (e) { return {ok: false, output: '', error: e.code === 'ENOENT' ? 'Not installed' : e.stderr?.trim() || e.message}; } };
 const HOSTNAME = os.hostname(), USERNAME = os.userInfo().username, PLATFORM = `${os.type()} ${os.release()}`, TOTAL_MEM = os.totalmem();
+const identity = await loadIdentity({displayName: config.displayName}).catch(error => {
+  console.error(`Homebase: host identity unavailable: ${String(error?.message ?? error).replace(/[\r\n]+/g, ' ')}`);
+  return null;
+});
+const featureConfig = {sites: config.traffic.sites.length, plugHost: config.energy.tapo?.host};
 let previous = os.cpus(), history = [], snapshot, collecting = null, sleepCache = {at: 0, asleep: -1, periods: []}, lastViewed = 0, ollamaCheck = {at: 0, online: false};
 let eventsRev = 0;
 const events = [], record = message => { events.unshift({message, at: Date.now()}); events.splice(30); eventsRev++; };
@@ -109,7 +116,7 @@ async function collectSnapshot(){
     containers: {available: docker.ok, error: docker.error, items: docker.output ? docker.output.split('\n').map(l => JSON.parse(l)) : []},
     sessions: {available: tmux.ok || tmux.error?.includes('no server running') || tmux.error?.includes('No such file'), error: tmux.error, items: tmux.output ? tmux.output.split('\n').map(l => { const [w, a, c, ...rest] = l.split('|'); return {name: rest.join('|'), windows: Number(w), attached: Number(a), created: Number(c)}; }).filter(s => s.name) : []},
     agents: agentSnapshot(processes, tools), models: models?.models || [], ollamaOnline: !!models, processes: topProcs, gpu, disks: {...disks, setupCommand: config.setupCommand}, energy, events};
-  snapshot.features = resolveFeatures(detectFeatures({which: Object.fromEntries(Object.entries(tools).map(([n, p]) => [n, !!p])), containers: snapshot.containers, ollamaOnline: !!models, gpu, sites: config.traffic.sites.length, plugHost: config.energy.tapo?.host}), config.features);
+  snapshot.features = resolveFeatures(detectFeatures({...featureConfig, which: Object.fromEntries(Object.entries(tools).map(([n, p]) => [n, !!p])), containers: snapshot.containers, ollamaOnline: !!models, gpu}), config.features);
 }
 
 checkAlerts().catch(() => {}); setInterval(() => { checkAlerts(); }, 20000).unref();
@@ -139,17 +146,23 @@ const send = (res, status, data, req) => {
   sendBuf(res, status, buf, gz, req);
 };
 
-let statusCache = {key: '', buf: null, gz: null};
-async function sendStatus(res, req) {
+let statusCache = {key: '', data: null, buf: null, gz: null};
+async function getStatusEntry() {
   if (!snapshot) await collect();
   const [unread, sp, ai] = [await unreadAlerts().catch(() => 0), space.status().map(({mount, percent, level, forecast}) => ({mount, percent, level, daysLeft: forecast?.daysLeft ?? null})), aiLimits.status()];
   const upd = updateAvailable();
   const key = `${snapshot.at}|${eventsRev}|${unread}|${upd}|${JSON.stringify(sp)}|${JSON.stringify(ai)}`;
   if (statusCache.key !== key) {
-    const buf = Buffer.from(JSON.stringify({...snapshot, space: sp, aiLimits: ai, token, version: VERSION, updateAvailable: upd, alertsUnread: unread}));
-    statusCache = {key, buf, gz: buf.length > 1024 ? gzipSync(buf, {level: 1}) : null};
+    const data = {...snapshot, history: snapshot.history.slice(), events: snapshot.events.slice(), space: sp, aiLimits: ai, token, version: VERSION, updateAvailable: upd, alertsUnread: unread};
+    const buf = Buffer.from(JSON.stringify(data));
+    statusCache = {key, data, buf, gz: buf.length > 1024 ? gzipSync(buf, {level: 1}) : null};
   }
-  sendBuf(res, 200, statusCache.buf, statusCache.gz, req);
+  return statusCache;
+}
+
+async function sendStatus(res, req) {
+  const {buf, gz} = await getStatusEntry();
+  sendBuf(res, 200, buf, gz, req);
 }
 
 const staticCache = new Map();
@@ -249,14 +262,51 @@ async function handlePost(pathname, p) {
   await collect({refreshDocker: kind === 'docker'}); return {output: r.output};
 }
 
-const POST_PATHS = new Set(['/api/action', '/api/power', '/api/profile', '/api/traffic/control', '/api/alerts', '/api/update', '/api/machine', '/api/storage']);
+const POST_PATHS = new Set(V1_POST.map(suffix => `/api/${suffix}`));
+
+function checkToken(headers) {
+  const supplied = Buffer.from(String(headers['x-server-token'] || '')), expected = Buffer.from(token);
+  return supplied.length === expected.length && timingSafeEqual(supplied, expected);
+}
+
+async function readBody(req) {
+  if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) {
+    return {ok: false, status: 415, code: 'unsupported_media_type', message: 'Expected application/json'};
+  }
+  const chunks = [];
+  let size = 0;
+  // Keep the HTTP socket open so an early exit can send a 413 response.
+  for await (const chunk of req.iterator({destroyOnReturn: false})) {
+    size += chunk.length;
+    if (size > 32768) return {ok: false, status: 413, code: 'too_large', message: 'Request too large'};
+    chunks.push(chunk);
+  }
+  try { return {ok: true, payload: JSON.parse(Buffer.concat(chunks, size).toString())}; }
+  catch { return {ok: false, status: 400, code: 'bad_request', message: 'Invalid JSON'}; }
+}
+
+const v1 = createV1Router({
+  identity, agentVersion: VERSION, platform: PLATFORM,
+  features: () => snapshot?.features ?? resolveFeatures(detectFeatures({...featureConfig, which: {}}), config.features),
+  legacyGet: (pathname, url) => GET_ROUTES[pathname](url),
+  statusObject: async () => (await getStatusEntry()).data,
+  legacyPost: handlePost,
+  checkToken,
+});
+const v1Host = {hostId: identity?.hostId ?? null};
+
 async function handle(req, res, transport) {
+  const url = URL.parse(req.url, 'http://localhost');
+  const isV1 = url?.pathname.startsWith('/api/v1/');
   try {
     const access = requestAccess(req.headers, {transport, uid: transport === 'tcp' ? await socketUid(req.socket) : undefined});
-    if (!access.allowed) return send(res, 403, {error: access.error}, req);
-    const url = new URL(req.url, 'http://localhost');
+    if (!access.allowed) return send(res, 403, isV1 ? errorEnvelope(v1Host, 'forbidden', access.error) : {error: access.error}, req);
     if (url.pathname.startsWith('/api/')) {
       await markViewed();
+      if (isV1) {
+        const {status, body} = await v1.handle({method: req.method, pathname: url.pathname, url, headers: req.headers, readBody: () => readBody(req)});
+        return send(res, status, body, req);
+      }
       if (req.method === 'GET' && url.pathname === '/api/status') {
         try { return await sendStatus(res, req); } catch (e) { return send(res, 400, {error: e.message}, req); }
       }
@@ -264,17 +314,18 @@ async function handle(req, res, transport) {
         try { return send(res, 200, await GET_ROUTES[url.pathname](url), req); } catch (e) { return send(res, 400, {error: e.message}, req); }
       }
       if (req.method === 'POST' && POST_PATHS.has(url.pathname)) {
-        const sup = Buffer.from(String(req.headers['x-server-token'] || '')), exp = Buffer.from(token);
-        if (sup.length !== exp.length || !timingSafeEqual(sup, exp)) return send(res, 403, {error: 'Refresh the dashboard and try again'}, req);
-        if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return send(res, 415, {error: 'Expected application/json'}, req);
-        let body = ''; for await (const chunk of req) { body += chunk; if (body.length > 32768) return send(res, 413, {error: 'Request too large'}, req); }
-        let payload; try { payload = JSON.parse(body); } catch { return send(res, 400, {error: 'Invalid JSON'}, req); }
-        try { return send(res, 200, await handlePost(url.pathname, payload), req); } catch (e) { return send(res, 400, {error: e.message}, req); }
+        if (!checkToken(req.headers)) return send(res, 403, {error: 'Refresh the dashboard and try again'}, req);
+        const body = await readBody(req);
+        if (!body.ok) return send(res, body.status, {error: body.message}, req);
+        try { return send(res, 200, await handlePost(url.pathname, body.payload), req); } catch (e) { return send(res, 400, {error: e.message}, req); }
       }
       return send(res, 404, {error: 'Not found'}, req);
     }
     await serveStatic(res, req, url.pathname);
-  } catch { send(res, 500, {error: 'Unable to complete request'}, req); }
+  } catch {
+    const message = 'Unable to complete request';
+    send(res, 500, isV1 ? errorEnvelope(v1Host, 'internal', message) : {error: message}, req);
+  }
 }
 
 async function startServe() {
