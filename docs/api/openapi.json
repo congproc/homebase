@@ -63,6 +63,35 @@
         }
       }
     },
+    "/api/v1/summary": {
+      "get": {
+        "operationId": "getSummary",
+        "summary": "Get the host summary for Fleet Glance",
+        "description": "Returns the host display name, uptime, CPU usage, memory usage, and root filesystem usage from the latest snapshot.",
+        "tags": [
+          "monitoring"
+        ],
+        "x-homebase-role": "viewer",
+        "responses": {
+          "200": {
+            "description": "Enveloped host summary.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SummaryEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/capabilities": {
       "get": {
         "operationId": "getCapabilities",
@@ -1634,6 +1663,65 @@
             "properties": {
               "data": {
                 "$ref": "#/components/schemas/CapabilitiesData"
+              }
+            }
+          }
+        ]
+      },
+      "Summary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["displayName", "uptime", "cpu", "memory", "disk"],
+        "properties": {
+          "displayName": {
+            "type": "string"
+          },
+          "uptime": {
+            "type": "number",
+            "description": "Host uptime in seconds."
+          },
+          "cpu": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["percent"],
+            "properties": {
+              "percent": {"type": "number"}
+            }
+          },
+          "memory": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["percent", "used", "total"],
+            "properties": {
+              "percent": {"type": "number"},
+              "used": {"type": "number", "description": "Used memory in bytes."},
+              "total": {"type": "number", "description": "Total memory in bytes."}
+            }
+          },
+          "disk": {
+            "type": ["object", "null"],
+            "description": "Root filesystem usage. Null when statfs fails.",
+            "additionalProperties": false,
+            "required": ["percent", "used", "total", "mount"],
+            "properties": {
+              "percent": {"type": "number"},
+              "used": {"type": "number", "description": "Used disk space in bytes."},
+              "total": {"type": "number", "description": "Total disk space in bytes."},
+              "mount": {"type": "string", "const": "/"}
+            }
+          }
+        }
+      },
+      "SummaryEnvelope": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Envelope"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/Summary"
               }
             }
           }

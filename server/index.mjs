@@ -293,6 +293,17 @@ const v1 = createV1Router({
   features: () => snapshot?.features ?? resolveFeatures(detectFeatures({...featureConfig, which: {}}), config.features),
   legacyGet: (pathname, url) => GET_ROUTES[pathname](url),
   statusObject: async () => (await getStatusEntry()).data,
+  summary: async () => {
+    if (!snapshot) await collect();
+    const {uptime, cpu, memory: {percent, used, total}, disk} = snapshot;
+    return {
+      displayName: identity?.displayName ?? HOSTNAME,
+      uptime,
+      cpu: {percent: cpu},
+      memory: {percent, used, total},
+      disk: disk ? {...disk, mount: '/'} : null,
+    };
+  },
   legacyPost: handlePost,
   checkToken,
   authorize,

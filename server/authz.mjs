@@ -3,7 +3,7 @@ export const isRole = role => ROLE_RANK.has(role);
 
 const VIEWER_GET = new Set([
   '/api/status', '/api/power', '/api/energy', '/api/profile', '/api/advisor', '/api/desktop', '/api/machine',
-  '/api/update', '/api/alerts', '/api/traffic', '/api/ai/limits', '/api/storage', '/api/identity', '/api/capabilities',
+  '/api/update', '/api/alerts', '/api/traffic', '/api/ai/limits', '/api/storage', '/api/identity', '/api/summary', '/api/capabilities',
 ]);
 const OPERATOR_GET = new Set(['/api/storage/trash', '/api/storage/cleanup', '/api/storage/item', '/api/storage/tree']);
 const OPERATOR_POST = new Set(['/api/action', '/api/alerts', '/api/traffic/control', '/api/profile', '/api/power']);

@@ -1,6 +1,6 @@
 export const PROTOCOL = Object.freeze({version: 1, min: 1});
 export const V1_GET = Object.freeze([
-  'identity', 'capabilities', 'status', 'power', 'energy', 'profile', 'advisor', 'desktop', 'machine',
+  'identity', 'summary', 'capabilities', 'status', 'power', 'energy', 'profile', 'advisor', 'desktop', 'machine',
   'update', 'alerts', 'traffic', 'ai/limits', 'storage', 'storage/trash', 'storage/cleanup', 'storage/item', 'storage/tree',
 ]);
 export const V1_POST = Object.freeze(['action', 'power', 'profile', 'traffic/control', 'alerts', 'update', 'machine', 'storage']);
@@ -30,7 +30,7 @@ export function apiCapabilities(features) {
   ];
 }
 
-export function createV1Router({identity, agentVersion, platform, features, legacyGet, statusObject, legacyPost, checkToken, authorize, now = Date.now}) {
+export function createV1Router({identity, agentVersion, platform, features, legacyGet, statusObject, summary, legacyPost, checkToken, authorize, now = Date.now}) {
   const hostId = identity?.hostId ?? null;
   const context = {hostId, agentVersion, now};
   const ok = data => ({status: 200, body: envelope(context, data)});
@@ -64,6 +64,7 @@ export function createV1Router({identity, agentVersion, platform, features, lega
             capabilities: apiCapabilities(features()), warnings: identity.warnings, time: now(),
           }};
         }
+        if (suffix === 'summary') return ok(await summary());
         if (suffix === 'capabilities') {
           const resolved = features();
           return ok({features: resolved, api: apiCapabilities(resolved)});
