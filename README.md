@@ -54,9 +54,9 @@ Re-running `install.sh` upgrades in place and keeps your settings. Remove with `
 
 ### Upgrading to 2.0
 
-Homebase 2.0 moves Tailscale Serve from `http://127.0.0.1:PORT` to a private Unix socket. The installer migrates existing Serve setups, including those configured through systemd drop-ins. Tailscale requires sudo once to set the socket target. Version 1.104 supports `unix:` targets, and 1.80.3 lacks support. Upgrade Tailscale if needed.
+Homebase 2.0 moves Tailscale Serve from `http://127.0.0.1:PORT` to a private Unix socket. The installer migrates existing Serve setups and reads the systemd unit's `Environment=` settings, including drop-ins. Settings from `EnvironmentFile=` or `environment.d` are outside automatic migration. Tailscale requires sudo once to set the socket target. Version 1.104 supports `unix:` targets, and 1.80.3 lacks support. Upgrade Tailscale if needed.
 
-If the dashboard update cannot set the socket target, it stops before installing or restarting Homebase. Look for the recovery command in the dashboard or in `~/.local/state/homebase/update.log`. Run the installer in a terminal on the server so it can prompt for your sudo password.
+If the dashboard update cannot set the socket target, it stops before replacing release files or restarting Homebase. For git checkouts, it restores the previous checkout when it can do so safely. Otherwise the checkout files stay on the new version and the service stays running without a restart until you complete the one-time step. Look for the recovery command in the dashboard or in `~/.local/state/homebase/update.log`. Run the command in a terminal on the server so the installer can prompt for your sudo password.
 
 If a tailnet request gets `403` after an update, check `~/.local/state/homebase/update.log` for the recovery command. On the server, run once for the default runtime socket:
 
@@ -64,7 +64,7 @@ If a tailnet request gets `403` after an update, check `~/.local/state/homebase/
 sudo tailscale serve --bg --https=8443 "unix:${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/homebase/serve.sock"
 ```
 
-Use the actual `tailscale.socket` path if configured, or `$HOME/.local/state/homebase/serve.sock` if the runtime directory is unavailable.
+Use your Serve HTTPS port if it differs from 8443. Use the path from `HOMEBASE_SERVE_SOCKET` or `tailscale.socket` if configured, or `$HOME/.local/state/homebase/serve.sock` if the runtime directory is unavailable.
 
 To roll back, re-run the Homebase **1.17** installer with `--tailscale` to point Serve back to `http://127.0.0.1:PORT` using the configured port.
 
