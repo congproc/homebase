@@ -30,22 +30,34 @@ export function apiCapabilities(features) {
   ];
 }
 
-export function createV1Router({identity, agentVersion, platform, features, legacyGet, statusObject, legacyPost, checkToken, now = Date.now}) {
+export function createV1Router({identity, agentVersion, platform, features, legacyGet, statusObject, legacyPost, checkToken, authorize, now = Date.now}) {
   const hostId = identity?.hostId ?? null;
   const context = {hostId, agentVersion, now};
   const ok = data => ({status: 200, body: envelope(context, data)});
   const fail = (status, code, message) => ({status, body: errorEnvelope(context, code, message)});
 
   return {
-    async handle({method, pathname, url, headers, readBody}) {
+    async handle({method, pathname, url, headers, readBody, actor}) {
       if (!identity) return fail(500, 'internal', 'Host identity unavailable');
       const legacyPath = toLegacy(pathname);
       const suffix = legacyPath?.slice('/api/'.length);
       const get = method === 'GET' && V1_GET.includes(suffix);
       const post = method === 'POST' && V1_POST.includes(suffix);
-      if (!get && !post) return fail(404, 'not_found', 'Not found');
 
       try {
+        let payload;
+        if (post) {
+          if (!checkToken(headers)) return fail(403, 'forbidden', 'Refresh the dashboard and try again');
+          if (headers['x-homebase-host'] !== hostId) return fail(409, 'wrong_host', 'X-Homebase-Host does not match this host');
+          const body = await readBody();
+          if (!body.ok) return fail(body.status, body.code, body.message);
+          payload = body.payload;
+        }
+
+        const access = authorize(actor, method, legacyPath, payload);
+        if (!access.allowed) return fail(403, 'forbidden', access.error);
+        if (!get && !post) return fail(404, 'not_found', 'Not found');
+
         if (suffix === 'identity') {
           return {status: 200, body: {
             hostId, displayName: identity.displayName, agentVersion, protocol: PROTOCOL, platform,
@@ -55,15 +67,6 @@ export function createV1Router({identity, agentVersion, platform, features, lega
         if (suffix === 'capabilities') {
           const resolved = features();
           return ok({features: resolved, api: apiCapabilities(resolved)});
-        }
-
-        let payload;
-        if (post) {
-          if (!checkToken(headers)) return fail(403, 'forbidden', 'Refresh the dashboard and try again');
-          if (headers['x-homebase-host'] !== hostId) return fail(409, 'wrong_host', 'X-Homebase-Host does not match this host');
-          const body = await readBody();
-          if (!body.ok) return fail(body.status, body.code, body.message);
-          payload = body.payload;
         }
 
         let data;

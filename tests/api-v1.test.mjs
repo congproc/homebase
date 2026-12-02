@@ -25,6 +25,7 @@ function makeRouter(overrides = {}) {
     statusObject: unexpected,
     legacyPost: unexpected,
     checkToken: headers => headers['x-server-token'] === 'token',
+    authorize: () => ({allowed: true}),
     ...overrides,
   });
 }
@@ -126,6 +127,23 @@ test('GET handler failures return 400 bad_request', async () => {
   assertError(await router.handle(request('/api/v1/status')), 400, 'bad_request', 'Snapshot unavailable');
 });
 
+test('GET authorization receives the actor and protects mirror and bootstrap handlers', async () => {
+  const actor = {role: 'viewer'};
+  const calls = [];
+  const router = makeRouter({
+    features: unexpected,
+    authorize: (...args) => {
+      calls.push(args);
+      return {allowed: false, required: 'operator', error: 'This needs the operator role'};
+    },
+  });
+  const paths = ['storage/item', 'status', 'identity', 'capabilities'];
+  for (const path of paths) {
+    assertError(await router.handle(request(`/api/v1/${path}`, {actor})), 403, 'forbidden', 'This needs the operator role');
+  }
+  assert.deepEqual(calls, paths.map(path => [actor, 'GET', `/api/${path}`, undefined]));
+});
+
 test('unknown paths and unsupported methods return 404 not_found without entering handlers', async () => {
   const router = makeRouter({checkToken: unexpected});
   for (const req of [
@@ -153,7 +171,7 @@ test('unexpected router failures return 500 internal', async () => {
 });
 
 test('POST requires a valid token before host binding or body reading', async () => {
-  const router = makeRouter();
+  const router = makeRouter({authorize: unexpected});
   for (const headers of [{}, {'x-server-token': 'wrong', 'x-homebase-host': 'wrong'}]) {
     assertError(await router.handle(request('/api/v1/power', {method: 'POST', headers})),
       403, 'forbidden', 'Refresh the dashboard and try again');
@@ -161,7 +179,7 @@ test('POST requires a valid token before host binding or body reading', async ()
 });
 
 test('POST rejects missing and mismatched host binding before body reading', async () => {
-  const router = makeRouter();
+  const router = makeRouter({authorize: unexpected});
   for (const headers of [{'x-server-token': 'token'}, {...postHeaders, 'x-homebase-host': hostId.toUpperCase()}]) {
     assertError(await router.handle(request('/api/v1/power', {method: 'POST', headers})),
       409, 'wrong_host', 'X-Homebase-Host does not match this host');
@@ -169,7 +187,7 @@ test('POST rejects missing and mismatched host binding before body reading', asy
 });
 
 test('POST maps body reader failures to the v1 error envelope', async () => {
-  const router = makeRouter();
+  const router = makeRouter({authorize: unexpected});
   for (const [status, code, message] of [
     [415, 'unsupported_media_type', 'Expected application/json'],
     [413, 'too_large', 'Request too large'],
@@ -179,6 +197,23 @@ test('POST maps body reader failures to the v1 error envelope', async () => {
     const req = request('/api/v1/power', {method: 'POST', headers: postHeaders, readBody});
     assertError(await router.handle(req), status, code, message);
   }
+});
+
+test('POST authorizes the parsed payload and forbids dispatch on role denial', async () => {
+  const actor = {role: 'operator'};
+  const payload = {action: 'delete', id: 'pending-id'};
+  const calls = [];
+  const router = makeRouter({
+    checkToken: () => { calls.push('token'); return true; },
+    authorize: (...args) => {
+      calls.push(args);
+      return {allowed: false, required: 'owner', error: 'This needs the owner role'};
+    },
+  });
+  const readBody = async () => { calls.push('body'); return {ok: true, payload}; };
+  const req = request('/api/v1/storage', {method: 'POST', headers: postHeaders, readBody, actor});
+  assertError(await router.handle(req), 403, 'forbidden', 'This needs the owner role');
+  assert.deepEqual(calls, ['token', 'body', [actor, 'POST', '/api/storage', payload]]);
 });
 
 test('POST reads the body after validation and wraps the legacy handler result', async () => {

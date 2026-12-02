@@ -1,5 +1,6 @@
 // Loopback same-UID or Tailscale Serve authorized-login access control.
 import {readFile} from 'node:fs/promises';
+import {isRole} from './authz.mjs';
 import {config} from './config.mjs';
 
 const localHosts = new Set([...new Set([config.port, 5173])].flatMap(p => [`localhost:${p}`, `127.0.0.1:${p}`]));
@@ -36,7 +37,13 @@ function parseRemoteHost(remoteOrigin) {
   return val;
 }
 
-export function requestAccess(headers, {transport = 'tcp', uid, selfUid = SELF_UID, remoteOrigin = config.tailscale.origin, owner = config.tailscale.login} = {}) {
+function granted(actor, role) {
+  // Keep the existing enumerable identity fields while attaching authorization metadata.
+  Object.defineProperty(actor, 'role', {value: role});
+  return {allowed: true, actor};
+}
+
+export function requestAccess(headers, {transport = 'tcp', uid, selfUid = SELF_UID, remoteOrigin = config.tailscale.origin, owner = config.tailscale.login, roles = config.access.roles} = {}) {
   const host = headers.host || '', origin = headers.origin;
   const remoteHost = parseRemoteHost(remoteOrigin);
   if (transport === 'tcp') {
@@ -46,7 +53,7 @@ export function requestAccess(headers, {transport = 'tcp', uid, selfUid = SELF_U
     if (!Number.isInteger(uid) || uid < 0) return {allowed: false, error: 'Unable to verify the connecting user'};
     if (uid === 0 || uid !== selfUid) return {allowed: false, error: 'Only the account running Homebase can use this dashboard'};
     if (origin !== undefined && !localOrigins.has(origin)) return {allowed: false, error: 'Origin denied'};
-    return {allowed: true, actor: {kind: 'local', login: null, transport}};
+    return granted({kind: 'local', login: null, transport}, 'owner');
   }
   if (transport === 'serve') {
     // X-Forwarded-Host is trusted only on the private socket because tailscaled overwrites it.
@@ -54,9 +61,12 @@ export function requestAccess(headers, {transport = 'tcp', uid, selfUid = SELF_U
     if (!remoteHost || forwardedHost !== remoteHost || forwardedHost.includes(',') || (host !== 'localhost' && host !== remoteHost)) {
       return {allowed: false, error: 'Unrecognized dashboard host'};
     }
-    if (typeof owner !== 'string' || !owner || headers['tailscale-user-login'] !== owner) return {allowed: false, error: 'Access requires your authorized Tailscale account'};
+    const login = headers['tailscale-user-login'];
+    if (typeof login !== 'string' || !login) return {allowed: false, error: 'Access requires your authorized Tailscale account'};
+    const role = login === owner ? 'owner' : Object.hasOwn(roles, login) ? roles[login] : undefined;
+    if (!isRole(role)) return {allowed: false, error: 'Access requires your authorized Tailscale account'};
     if (origin !== undefined && origin !== remoteOrigin) return {allowed: false, error: 'Origin denied'};
-    return {allowed: true, actor: {kind: 'tailnet', login: owner, transport}};
+    return granted({kind: 'tailnet', login, transport}, role);
   }
   return {allowed: false, error: 'Unrecognized dashboard transport'};
 }

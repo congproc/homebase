@@ -1,5 +1,7 @@
 import {requestAccess, socketUid} from './access.mjs';
 import {createV1Router, errorEnvelope, V1_POST} from './api-v1.mjs';
+import {createAudit} from './audit.mjs';
+import {authorize} from './authz.mjs';
 import {config, ROOT} from './config.mjs';
 import {loadIdentity} from './identity.mjs';
 import {prepareServeSocket, listenServeSocket} from './serve-socket.mjs';
@@ -39,6 +41,7 @@ const identity = await loadIdentity({displayName: config.displayName}).catch(err
   console.error(`Homebase: host identity unavailable: ${String(error?.message ?? error).replace(/[\r\n]+/g, ' ')}`);
   return null;
 });
+const audit = createAudit({hostId: identity?.hostId ?? null});
 const featureConfig = {sites: config.traffic.sites.length, plugHost: config.energy.tapo?.host};
 let previous = os.cpus(), history = [], snapshot, collecting = null, sleepCache = {at: 0, asleep: -1, periods: []}, lastViewed = 0, ollamaCheck = {at: 0, online: false};
 let eventsRev = 0;
@@ -292,39 +295,68 @@ const v1 = createV1Router({
   statusObject: async () => (await getStatusEntry()).data,
   legacyPost: handlePost,
   checkToken,
+  authorize,
 });
 const v1Host = {hostId: identity?.hostId ?? null};
 
 async function handle(req, res, transport) {
   const url = URL.parse(req.url, 'http://localhost');
-  const isV1 = url?.pathname.startsWith('/api/v1/');
+  const pathname = url?.pathname ?? '';
+  const isV1 = pathname.startsWith('/api/v1/');
+  const {method} = req;
+  let actor, payload, auditError;
+  const reply = (status, data) => {
+    if (status >= 400) auditError = isV1 ? data.error.message : data.error;
+    return send(res, status, data, req);
+  };
+  const readRequestBody = async () => {
+    const body = await readBody(req);
+    if (body.ok) payload = body.payload;
+    return body;
+  };
   try {
     const access = requestAccess(req.headers, {transport, uid: transport === 'tcp' ? await socketUid(req.socket) : undefined});
-    if (!access.allowed) return send(res, 403, isV1 ? errorEnvelope(v1Host, 'forbidden', access.error) : {error: access.error}, req);
-    if (url.pathname.startsWith('/api/')) {
+    if (!access.allowed) return reply(403, isV1 ? errorEnvelope(v1Host, 'forbidden', access.error) : {error: access.error});
+    actor = access.actor;
+    if (pathname === '/api' || pathname.startsWith('/api/')) {
       await markViewed();
       if (isV1) {
-        const {status, body} = await v1.handle({method: req.method, pathname: url.pathname, url, headers: req.headers, readBody: () => readBody(req)});
-        return send(res, status, body, req);
+        const {status, body} = await v1.handle({method, pathname, url, headers: req.headers, readBody: readRequestBody, actor});
+        return reply(status, body);
       }
-      if (req.method === 'GET' && url.pathname === '/api/status') {
-        try { return await sendStatus(res, req); } catch (e) { return send(res, 400, {error: e.message}, req); }
+
+      const post = method === 'POST' && POST_PATHS.has(pathname);
+      const get = method === 'GET' && (pathname === '/api/status' || Object.hasOwn(GET_ROUTES, pathname));
+      if (post) {
+        if (!checkToken(req.headers)) return reply(403, {error: 'Refresh the dashboard and try again'});
+        const body = await readRequestBody();
+        if (!body.ok) return reply(body.status, {error: body.message});
       }
-      if (req.method === 'GET' && GET_ROUTES[url.pathname]) {
-        try { return send(res, 200, await GET_ROUTES[url.pathname](url), req); } catch (e) { return send(res, 400, {error: e.message}, req); }
+
+      const permission = authorize(actor, method, get || post ? pathname : null, payload);
+      if (!permission.allowed) return reply(403, {code: 'forbidden', error: permission.error});
+      try {
+        if (post) return reply(200, await handlePost(pathname, payload));
+        if (pathname === '/api/status') return await sendStatus(res, req);
+        return reply(200, await GET_ROUTES[pathname](url));
+      } catch (error) {
+        return reply(400, {error: String(error?.message ?? error)});
       }
-      if (req.method === 'POST' && POST_PATHS.has(url.pathname)) {
-        if (!checkToken(req.headers)) return send(res, 403, {error: 'Refresh the dashboard and try again'}, req);
-        const body = await readBody(req);
-        if (!body.ok) return send(res, body.status, {error: body.message}, req);
-        try { return send(res, 200, await handlePost(url.pathname, body.payload), req); } catch (e) { return send(res, 400, {error: e.message}, req); }
-      }
-      return send(res, 404, {error: 'Not found'}, req);
     }
     await serveStatic(res, req, url.pathname);
   } catch {
     const message = 'Unable to complete request';
-    send(res, 500, isV1 ? errorEnvelope(v1Host, 'internal', message) : {error: message}, req);
+    reply(500, isV1 ? errorEnvelope(v1Host, 'internal', message) : {error: message});
+  } finally {
+    const status = res.statusCode;
+    if (method === 'POST' || status === 403) {
+      audit.record({
+        actor: actor ? actor.login ?? 'local' : 'unknown', role: actor?.role ?? null,
+        transport, method, path: pathname, payload,
+        outcome: status === 403 ? 'denied' : status >= 400 ? 'error' : 'ok',
+        error: auditError ?? (status === 403 ? 'Forbidden' : undefined),
+      });
+    }
   }
 }
 
@@ -355,5 +387,5 @@ async function startServe() {
 
 http.createServer((req, res) => handle(req, res, 'tcp')).listen(config.port, '127.0.0.1', () => {
   console.log(`Homebase agent: http://127.0.0.1:${config.port}`);
-  if (config.tailscale.origin && config.tailscale.login) startServe();
+  if (config.tailscale.origin && (config.tailscale.login || Object.keys(config.access.roles).length)) startServe();
 });

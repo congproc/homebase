@@ -5,6 +5,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseTariff} from './tariff.mjs';
 import {parseOverrides} from './features.mjs';
+import {isRole} from './authz.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const home = os.homedir(), expand = p => typeof p === 'string' && p.startsWith('~/') ? path.join(home, p.slice(2)) : p;
@@ -50,12 +51,28 @@ if (file.energy?.tapo && !energy.tapo) console.error('Homebase: ignoring energy.
 const rawAi = file.aiLimits && typeof file.aiLimits === 'object' ? file.aiLimits : {};
 const aiWarnAt = Array.isArray(rawAi.warnAt) && rawAi.warnAt.length === 2 && rawAi.warnAt.every(n => typeof n === 'number' && n > 0 && n <= 100) && rawAi.warnAt[0] < rawAi.warnAt[1] ? [rawAi.warnAt[0], rawAi.warnAt[1]] : [80, 95];
 const displayName = typeof file.displayName === 'string' ? file.displayName.trim() : '';
+const owner = process.env.HOMEBASE_TAILSCALE_LOGIN || file.tailscale?.login || undefined;
+
+function parseRoles(raw) {
+  if (raw === undefined) return Object.freeze({});
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    console.warn('Homebase: ignoring invalid access.roles config (expected an object)');
+    return Object.freeze({});
+  }
+  return Object.freeze(Object.fromEntries(Object.entries(raw).filter(([login, role]) => {
+    if (login === owner) return false;
+    if (login.length > 0 && login.length <= 254 && isRole(role)) return true;
+    console.warn('Homebase: ignoring invalid access.roles entry');
+    return false;
+  })));
+}
 
 export const config = Object.freeze({
   port,
   displayName: displayName && displayName.length <= 64 ? displayName : undefined,
   configPath: CONFIG_PATH.startsWith(home + '/') ? '~' + CONFIG_PATH.slice(home.length) : CONFIG_PATH,
-  tailscale: {origin: process.env.HOMEBASE_TAILSCALE_ORIGIN || file.tailscale?.origin || undefined, login: process.env.HOMEBASE_TAILSCALE_LOGIN || file.tailscale?.login || undefined, socket: serveSocket || defaultServeSocket},
+  tailscale: {origin: process.env.HOMEBASE_TAILSCALE_ORIGIN || file.tailscale?.origin || undefined, login: owner, socket: serveSocket || defaultServeSocket},
+  access: Object.freeze({roles: parseRoles(file.access?.roles)}),
   services,
   storage: {trashDays: Number.isInteger(file.storage?.trashDays) && file.storage.trashDays >= 0 && file.storage.trashDays <= 365 ? file.storage.trashDays : 7},
   hiddenUnits: ['server-night-sleep', 'snap.', ...(Array.isArray(file.hiddenUnits) ? file.hiddenUnits : [])],
