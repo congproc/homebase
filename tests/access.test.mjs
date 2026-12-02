@@ -1,37 +1,132 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import {chmod, lstat, mkdtemp, rename, rm, symlink, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {dirname, join} from 'node:path';
 import {requestAccess, peerUid} from '../server/access.mjs';
 
 const origin = 'https://server.example.ts.net:8443', owner = 'owner@example.com', SELF = 1000;
-const check = (headers, uid = SELF) => requestAccess(headers, {uid, selfUid: SELF, remoteOrigin: origin, owner}).allowed;
+const check = (headers, options) => requestAccess(headers, {transport: 'tcp', uid: SELF, selfUid: SELF, remoteOrigin: origin, owner, ...options});
+const local = {host: '127.0.0.1:8787'};
 const tailnet = {host: 'server.example.ts.net:8443', origin, 'tailscale-user-login': owner};
+const localActor = {allowed: true, actor: {kind: 'local', login: null, transport: 'tcp'}};
+const tailnetActor = {allowed: true, actor: {kind: 'tailnet', login: owner, transport: 'serve'}};
+const migrationError = {allowed: false, error: 'Remote access now uses a private socket — re-run the installer with --tailscale'};
+const forgedError = {allowed: false, error: 'Forged identity header'};
 
-test('the owner account can use the dashboard on loopback', () => assert.equal(check({host: '127.0.0.1:8787'}), true));
+test('the owner account can use the dashboard on loopback', () => {
+  assert.deepEqual(check(local), localActor);
+  assert.deepEqual(check({...local, origin: 'http://127.0.0.1:8787'}), localActor);
+});
 test('other local accounts are refused even with a loopback Host', () => {
-  for (const uid of [0, 113, 65534]) assert.equal(check({host: '127.0.0.1:8787'}, uid), false);
+  for (const uid of [0, 113, 65534]) assert.equal(check(local, {uid}).allowed, false);
+  assert.equal(check(local, {uid: 0, selfUid: 0}).allowed, false);
 });
 test('a peer whose account cannot be determined is refused', () => {
-  for (const uid of [null, undefined, -1]) assert.equal(requestAccess({host: '127.0.0.1:8787'}, {uid, selfUid: SELF, remoteOrigin: origin, owner}).allowed, false);
+  for (const uid of [null, undefined, -1]) assert.equal(check(local, {uid}).allowed, false);
 });
-test('authorized Tailscale identity via tailscaled (root) can use the dashboard', () => assert.equal(check(tailnet, 0), true));
+test('root cannot forge the owner identity on the loopback TCP listener', () => assert.deepEqual(check(tailnet, {uid: 0}), migrationError));
+test('the owner account cannot supply any Tailscale header over TCP', () => {
+  for (const header of ['tailscale-user-login', 'tailscale-user-name', 'Tailscale-Other']) {
+    assert.deepEqual(check({...local, [header]: ''}), forgedError);
+  }
+});
+test('the authorized tailnet account can use Serve without a peer UID', () => {
+  assert.deepEqual(check(tailnet, {transport: 'serve', uid: undefined}), tailnetActor);
+  assert.deepEqual(check({...tailnet, origin: undefined}, {transport: 'serve', uid: undefined}), tailnetActor);
+});
 test('unidentified or other tailnet users are rejected', () => {
-  for (const login of [undefined, 'other@example.com']) assert.equal(check({...tailnet, 'tailscale-user-login': login}, 0), false);
+  for (const login of [undefined, 'other@example.com']) assert.equal(check({...tailnet, 'tailscale-user-login': login}, {transport: 'serve'}).allowed, false);
 });
 test('a Serve-proxied request carrying a loopback Host cannot skip the identity check', () => {
-  assert.equal(check({host: '127.0.0.1:8787'}, 0), false);
-  assert.equal(check({host: 'localhost:8787', 'tailscale-user-login': 'other@example.com'}, 0), false);
+  assert.equal(check(local, {transport: 'serve'}).allowed, false);
+  assert.equal(check({...tailnet, host: 'localhost:8787'}, {transport: 'serve'}).allowed, false);
 });
-test('another local account cannot claim the tailnet host and forge the identity header', () => assert.equal(check(tailnet, 113), false));
-test('wrong host and public finance port are rejected', () => {
-  for (const host of ['evil.example', 'server.example.ts.net', 'server.example.ts.net:443']) assert.equal(check({host, 'tailscale-user-login': owner}, 0), false);
+test('another local account cannot claim the tailnet host and forge the identity header', () => assert.deepEqual(check(tailnet, {uid: 113}), migrationError));
+test('wrong host and mismatched ports are rejected', () => {
+  for (const host of ['localhost', 'evil.example', 'server.example.ts.net', 'server.example.ts.net:443']) {
+    for (const transport of ['tcp', 'serve']) assert.equal(check({...tailnet, host}, {transport}).allowed, false);
+  }
 });
-test('cross-origin requests are rejected', () => {
-  assert.equal(check({host: 'server.example.ts.net:8443', origin: 'https://evil.example', 'tailscale-user-login': owner}, 0), false);
-  assert.equal(check({host: '127.0.0.1:8787', origin}), false);
+test('cross-origin requests are rejected on each transport', () => {
+  for (const badOrigin of ['https://evil.example', 'http://127.0.0.1:8787', '']) {
+    assert.deepEqual(check({...tailnet, origin: badOrigin}, {transport: 'serve'}), {allowed: false, error: 'Origin denied'});
+  }
+  for (const badOrigin of [origin, '']) assert.deepEqual(check({...local, origin: badOrigin}), {allowed: false, error: 'Origin denied'});
 });
-test('unconfigured remote access fails closed', () =>
-  assert.equal(requestAccess({host: 'server.example.ts.net:8443'}, {uid: 0, selfUid: SELF}).allowed, false));
+test('unconfigured remote access fails closed', () => {
+  assert.equal(check(tailnet, {transport: 'serve', remoteOrigin: null}).allowed, false);
+  assert.equal(check(tailnet, {transport: 'serve', owner: null}).allowed, false);
+});
+test('omitting transport defaults to TCP', () => {
+  const options = {uid: SELF, selfUid: SELF, remoteOrigin: origin, owner};
+  assert.deepEqual(requestAccess(local, options), localActor);
+  assert.deepEqual(requestAccess(tailnet, options), migrationError);
+});
+test('an unsupported transport fails closed', () => assert.equal(check(local, {transport: 'other'}).allowed, false));
+
+async function socketFixture(t) {
+  const dir = await mkdtemp(join(tmpdir(), 'hb-serve-'));
+  t.after(() => rm(dir, {recursive: true, force: true}));
+  return join(dir, 'serve.sock');
+}
+
+test('preparing a socket sets its parent mode to 0700', async t => {
+  const {prepareServeSocket} = await import('../server/serve-socket.mjs');
+  const socketPath = await socketFixture(t), parent = dirname(socketPath);
+  await chmod(parent, 0o755);
+  assert.equal(await prepareServeSocket(socketPath), socketPath);
+  assert.equal((await lstat(parent)).mode & 0o777, 0o700);
+});
+test('preparing a socket refuses a symlinked parent', async t => {
+  const {prepareServeSocket} = await import('../server/serve-socket.mjs');
+  const socketPath = await socketFixture(t), parent = dirname(socketPath);
+  const link = join(parent, 'link');
+  await chmod(parent, 0o755);
+  await symlink(parent, link);
+  for (const relative of ['serve.sock', '/serve.sock', './serve.sock']) {
+    await assert.rejects(prepareServeSocket(`${link}/${relative}`), /symlink/);
+  }
+  assert.equal((await lstat(parent)).mode & 0o777, 0o755);
+});
+test('preparing a socket removes a stale socket and preserves a regular file', async t => {
+  const {prepareServeSocket, listenServeSocket} = await import('../server/serve-socket.mjs');
+  const socketPath = await socketFixture(t), activePath = join(dirname(socketPath), 'active.sock');
+  const server = http.createServer();
+  await listenServeSocket(server, activePath);
+  try { await rename(activePath, socketPath); }
+  finally { await new Promise(resolve => server.close(resolve)); }
+  assert.equal((await lstat(socketPath)).isSocket(), true);
+  await prepareServeSocket(socketPath);
+  await assert.rejects(lstat(socketPath), {code: 'ENOENT'});
+
+  await writeFile(socketPath, 'keep');
+  await assert.rejects(prepareServeSocket(socketPath), /not a socket/);
+  assert.equal((await lstat(socketPath)).isFile(), true);
+});
+test('a private Unix socket serves HTTP with mode 0600', async t => {
+  const {prepareServeSocket, listenServeSocket} = await import('../server/serve-socket.mjs');
+  const socketPath = join(dirname(await socketFixture(t)), 'private', 'serve.sock');
+  const server = http.createServer((req, res) => {
+    const access = check(req.headers, {transport: 'serve', uid: undefined});
+    res.writeHead(access.allowed ? 200 : 403).end(access.allowed ? 'OK' : access.error);
+  });
+  await listenServeSocket(server, await prepareServeSocket(socketPath));
+  try {
+    assert.equal((await lstat(dirname(socketPath))).mode & 0o777, 0o700);
+    assert.equal((await lstat(socketPath)).mode & 0o777, 0o600);
+    const response = await new Promise((resolve, reject) => {
+      http.request({socketPath, headers: tailnet, agent: false}, res => {
+        let body = '';
+        res.on('data', chunk => body += chunk);
+        res.on('end', () => resolve({status: res.statusCode, body}));
+        res.on('error', reject);
+      }).on('error', reject).end();
+    });
+    assert.deepEqual(response, {status: 200, body: 'OK'});
+  } finally { await new Promise(resolve => server.close(resolve)); }
+});
 
 test('peerUid resolves the connecting process owner on loopback', async () => {
   const server = http.createServer(async (req, res) => res.end(String(await peerUid(req.socket))));

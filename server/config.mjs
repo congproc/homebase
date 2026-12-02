@@ -1,5 +1,5 @@
 // Machine-specific configuration loaded from ~/.config/homebase/config.json and env overrides.
-import {readFileSync} from 'node:fs';
+import {readFileSync, statSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -16,6 +16,15 @@ catch (e) { if (e.code !== 'ENOENT') console.error(`Homebase: ignoring unreadabl
 
 const port = Number(process.env.HOMEBASE_PORT || file.port) || 8787;
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('Invalid Homebase port: ' + port);
+
+const runtimeDir = process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid?.()}`;
+let defaultServeSocket = path.join(home, '.local/state/homebase/serve.sock');
+try { if (statSync(runtimeDir).isDirectory()) defaultServeSocket = path.join(runtimeDir, 'homebase', 'serve.sock'); } catch {}
+let serveSocket = process.env.HOMEBASE_SERVE_SOCKET || file.tailscale?.socket;
+if (serveSocket && (typeof serveSocket !== 'string' || !path.isAbsolute(serveSocket) || serveSocket.includes('\0') || Buffer.byteLength(serveSocket) > 100)) {
+  console.error('Homebase: ignoring invalid Tailscale socket path — expected an absolute path of at most 100 bytes');
+  serveSocket = undefined;
+}
 
 const defaults = {'user:homebase.service': {name: 'Homebase', description: 'Your server dashboard'}, 'system:ollama.service': {name: 'Ollama', description: 'Local model server', port: 11434}};
 const services = {};
@@ -46,7 +55,7 @@ export const config = Object.freeze({
   port,
   displayName: displayName && displayName.length <= 64 ? displayName : undefined,
   configPath: CONFIG_PATH.startsWith(home + '/') ? '~' + CONFIG_PATH.slice(home.length) : CONFIG_PATH,
-  tailscale: {origin: process.env.HOMEBASE_TAILSCALE_ORIGIN || file.tailscale?.origin || undefined, login: process.env.HOMEBASE_TAILSCALE_LOGIN || file.tailscale?.login || undefined},
+  tailscale: {origin: process.env.HOMEBASE_TAILSCALE_ORIGIN || file.tailscale?.origin || undefined, login: process.env.HOMEBASE_TAILSCALE_LOGIN || file.tailscale?.login || undefined, socket: serveSocket || defaultServeSocket},
   services,
   storage: {trashDays: Number.isInteger(file.storage?.trashDays) && file.storage.trashDays >= 0 && file.storage.trashDays <= 365 ? file.storage.trashDays : 7},
   hiddenUnits: ['server-night-sleep', 'snap.', ...(Array.isArray(file.hiddenUnits) ? file.hiddenUnits : [])],

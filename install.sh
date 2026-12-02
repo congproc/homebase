@@ -56,14 +56,42 @@ config_set() {
 [ -z "$PORT" ] || config_set port "$PORT"
 PORT="$("$NODE" -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).port||8787)' "$CONFIG")"
 
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+SOCK="$RUNTIME_DIR/homebase/serve.sock"
+[ -d "$RUNTIME_DIR" ] || SOCK="$HOME/.local/state/homebase/serve.sock"
+point_serve_at_socket() {
+  tailscale serve --bg --https=8443 "unix:$SOCK" >/dev/null 2>&1 \
+    || printf '  Could not run tailscale serve as %s. Run once:\n    sudo tailscale serve --bg --https=8443 %q\n' "$USER" "unix:$SOCK"
+}
+
 if [ "$TAILSCALE" -eq 1 ]; then
   command -v tailscale >/dev/null || die "--tailscale: tailscale is not installed."
   read -r TS_HOST TS_LOGIN < <(tailscale status --json | "$NODE" -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s),u=j.User?.[j.Self.UserID];console.log(j.Self.DNSName.replace(/\.$/,""),u?.LoginName||"")})') \
     || die "--tailscale: could not read tailscale status (is it logged in?)."
   [ -n "$TS_LOGIN" ] || die "--tailscale: this device has no user login (tagged devices are not supported)."
-  config_set tailscale "{\"origin\":\"https://$TS_HOST:8443\",\"login\":\"$TS_LOGIN\"}"
+  config_set tailscale "$("$NODE" -e 'const [host,login,socket]=process.argv.slice(1);console.log(JSON.stringify({origin:`https://${host}:8443`,login,socket}));' "$TS_HOST" "$TS_LOGIN" "$SOCK")"
   say "Tailnet access: https://$TS_HOST:8443 (only $TS_LOGIN)"
-  tailscale serve --bg --https=8443 "http://127.0.0.1:$PORT" >/dev/null 2>&1 || printf '  Could not run tailscale serve as %s. Run once:\n    sudo tailscale serve --bg --https=8443 http://127.0.0.1:%s\n' "$USER" "$PORT"
+  point_serve_at_socket
+elif IFS= read -r -d '' CONFIG_SOCK < <("$NODE" -e '
+  const t = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).tailscale;
+  if (!t?.origin) process.exit(1);
+  const s = t.socket;
+  const valid = typeof s === "string" && require("node:path").isAbsolute(s) && !s.includes("\0") && Buffer.byteLength(s) <= 100;
+  process.stdout.write((valid ? s : "") + "\0");
+' "$CONFIG"); then
+  if [ -n "$CONFIG_SOCK" ]; then SOCK="$CONFIG_SOCK"
+  else
+    config_set tailscale.socket "$("$NODE" -p 'JSON.stringify(process.argv[1])' "$SOCK")" \
+      || printf '  Could not save the Tailscale socket path in %s.\n' "$CONFIG" >&2
+  fi
+  if command -v tailscale >/dev/null && tailscale serve status --json 2>/dev/null | "$NODE" -e '
+    const status = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    const target = `http://127.0.0.1:${process.argv[1]}`;
+    process.exit(Object.values(status?.Web ?? {}).some(web => Object.values(web?.Handlers ?? {}).some(
+      handler => handler?.Proxy === target || handler?.Proxy === target + "/")) ? 0 : 1);
+  ' "$PORT" 2>/dev/null; then
+    point_serve_at_socket
+  fi
 fi
 
 say "Writing user service $UNIT_DIR/homebase.service"

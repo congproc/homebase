@@ -36,15 +36,23 @@ function parseRemoteHost(remoteOrigin) {
   return val;
 }
 
-export function requestAccess(headers, {uid, selfUid = SELF_UID, remoteOrigin = config.tailscale.origin, owner = config.tailscale.login} = {}) {
+export function requestAccess(headers, {transport = 'tcp', uid, selfUid = SELF_UID, remoteOrigin = config.tailscale.origin, owner = config.tailscale.login} = {}) {
   const host = headers.host || '', origin = headers.origin;
   const remoteHost = parseRemoteHost(remoteOrigin);
-  const remote = !!remoteHost && host === remoteHost;
-  if (!localHosts.has(host) && !remote) return {allowed: false, error: 'Unrecognized dashboard host'};
-  if (!Number.isInteger(uid) || uid < 0) return {allowed: false, error: 'Unable to verify the connecting user'};
-  if (remote) {
-    if ((uid !== 0 && uid !== selfUid) || !owner || headers['tailscale-user-login'] !== owner) return {allowed: false, error: 'Access requires your authorized Tailscale account'};
-  } else if (uid !== selfUid) return {allowed: false, error: 'Only the account running Homebase can use this dashboard'};
-  if (origin && !localOrigins.has(origin) && !(remote && origin === remoteOrigin)) return {allowed: false, error: 'Origin denied'};
-  return {allowed: true};
+  if (transport === 'tcp') {
+    if (host === remoteHost) return {allowed: false, error: 'Remote access now uses a private socket — re-run the installer with --tailscale'};
+    if (Object.keys(headers).some(name => name.toLowerCase().startsWith('tailscale-'))) return {allowed: false, error: 'Forged identity header'};
+    if (!localHosts.has(host)) return {allowed: false, error: 'Unrecognized dashboard host'};
+    if (!Number.isInteger(uid) || uid < 0) return {allowed: false, error: 'Unable to verify the connecting user'};
+    if (uid === 0 || uid !== selfUid) return {allowed: false, error: 'Only the account running Homebase can use this dashboard'};
+    if (origin !== undefined && !localOrigins.has(origin)) return {allowed: false, error: 'Origin denied'};
+    return {allowed: true, actor: {kind: 'local', login: null, transport}};
+  }
+  if (transport === 'serve') {
+    if (!remoteHost || host !== remoteHost) return {allowed: false, error: 'Unrecognized dashboard host'};
+    if (typeof owner !== 'string' || !owner || headers['tailscale-user-login'] !== owner) return {allowed: false, error: 'Access requires your authorized Tailscale account'};
+    if (origin !== undefined && origin !== remoteOrigin) return {allowed: false, error: 'Origin denied'};
+    return {allowed: true, actor: {kind: 'tailnet', login: owner, transport}};
+  }
+  return {allowed: false, error: 'Unrecognized dashboard transport'};
 }

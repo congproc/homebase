@@ -1,5 +1,6 @@
 import {requestAccess, socketUid} from './access.mjs';
 import {config, ROOT} from './config.mjs';
+import {prepareServeSocket, listenServeSocket} from './serve-socket.mjs';
 import {getPowerState, savePowerSettings} from './services.mjs';
 import {getTraffic, updateControl} from './traffic.mjs';
 import {checkAlerts, getAlerts, unreadAlerts, updateAlerts} from './alerts.mjs';
@@ -21,6 +22,7 @@ import {protectedPaths} from './delete.mjs';
 import {createSpace} from './space.mjs';
 import http from 'node:http';
 import os from 'node:os';
+import {lstatSync, unlinkSync} from 'node:fs';
 import {readFile, stat, statfs} from 'node:fs/promises';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
@@ -248,9 +250,9 @@ async function handlePost(pathname, p) {
 }
 
 const POST_PATHS = new Set(['/api/action', '/api/power', '/api/profile', '/api/traffic/control', '/api/alerts', '/api/update', '/api/machine', '/api/storage']);
-http.createServer(async (req, res) => {
+async function handle(req, res, transport) {
   try {
-    const access = requestAccess(req.headers, {uid: await socketUid(req.socket)});
+    const access = requestAccess(req.headers, {transport, uid: transport === 'tcp' ? await socketUid(req.socket) : undefined});
     if (!access.allowed) return send(res, 403, {error: access.error}, req);
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname.startsWith('/api/')) {
@@ -273,4 +275,34 @@ http.createServer(async (req, res) => {
     }
     await serveStatic(res, req, url.pathname);
   } catch { send(res, 500, {error: 'Unable to complete request'}, req); }
-}).listen(config.port, '127.0.0.1', () => console.log(`Homebase agent: http://127.0.0.1:${config.port}`));
+}
+
+async function startServe() {
+  const serve = http.createServer((req, res) => handle(req, res, 'serve'));
+  const logError = e => console.error(`Homebase: Tailscale socket unavailable: ${e.message.replace(/[\r\n]+/g, ' ')}`);
+  try {
+    const socketPath = await prepareServeSocket(config.tailscale.socket);
+    await listenServeSocket(serve, socketPath);
+    const {dev, ino} = lstatSync(socketPath);
+    const removeSocket = () => {
+      try {
+        const entry = lstatSync(socketPath);
+        if (entry.isSocket() && entry.dev === dev && entry.ino === ino) unlinkSync(socketPath);
+      } catch {}
+    };
+    process.on('exit', removeSocket);
+    for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
+      removeSocket();
+      process.kill(process.pid, signal);
+    });
+    serve.on('error', logError);
+  } catch (e) {
+    if (serve.listening) serve.close();
+    logError(e);
+  }
+}
+
+http.createServer((req, res) => handle(req, res, 'tcp')).listen(config.port, '127.0.0.1', () => {
+  console.log(`Homebase agent: http://127.0.0.1:${config.port}`);
+  if (config.tailscale.origin && config.tailscale.login) startServe();
+});
