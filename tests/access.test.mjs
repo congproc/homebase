@@ -32,9 +32,11 @@ test('a peer whose account cannot be determined is refused', () => {
   for (const uid of [null, undefined, -1]) assert.equal(check(local, {uid}).allowed, false);
 });
 test('root cannot forge the owner identity on the loopback TCP listener', () => assert.deepEqual(check(tcpTailnet, {uid: 0}), migrationError));
-test('the legacy Serve target denial includes the configured Unix socket in the recovery command', () => {
-  assert.deepEqual(check(tcpTailnet, {socketPath: '/custom/serve.sock'}), {allowed: false,
-    error: 'Remote access now uses a private socket. On the server run once: sudo tailscale serve --bg --https=8443 unix:/custom/serve.sock'});
+test('the legacy Serve target denial uses the origin HTTPS port and configured Unix socket', () => {
+  for (const [host, port] of [[remoteHost, 8443], ['server.example.ts.net', 443]]) {
+    assert.deepEqual(check({...tcpTailnet, host}, {remoteOrigin: `https://${host}`, socketPath: '/custom/serve.sock'}), {allowed: false,
+      error: `Remote access now uses a private socket. On the server run once: sudo tailscale serve --bg --https=${port} unix:/custom/serve.sock`});
+  }
 });
 test('the owner account cannot supply any Tailscale header over TCP', () => {
   for (const header of ['tailscale-user-login', 'tailscale-user-name', 'Tailscale-Other']) {

@@ -9,7 +9,7 @@ import {promisify} from 'node:util';
 const systemCommands = ['tailscale', 'systemctl', 'loginctl', 'sudo', 'systemd-run', 'journalctl'];
 const execFileAsync = promisify(execFile);
 const toolPaths = new Map(await Promise.all(
-  ['bash', 'node', 'git', 'cp', 'mkdir', 'cat', 'sed', 'grep', 'awk', 'dirname', 'readlink', 'uname', 'seq', 'chmod', 'mv', 'rm', 'env', 'printf', 'install'].map(async tool => {
+  ['bash', 'node', 'git', 'cp', 'mkdir', 'cat', 'sed', 'grep', 'awk', 'dirname', 'readlink', 'uname', 'seq', 'chmod', 'mv', 'rm', 'env', 'printf', 'install', 'setsid'].map(async tool => {
     const {stdout} = await execFileAsync('/bin/sh', ['-c', 'command -v "$1"', 'sh', tool]).catch(() => ({stdout: ''}));
     return [tool, stdout.trim()];
   })
@@ -19,6 +19,11 @@ const origin = 'https://home.test.ts.net:8443';
 const oldTarget = 'http://127.0.0.1:8787';
 const permissionError = 'sending serve config: 401 Unauthorized: must be root to serve a Unix socket';
 const startRecovery = '--- Homebase 2.0 needs a one-time sudo step ---';
+const startMigrationAbort = '--- Homebase cannot migrate Tailscale Serve ---';
+const startServeWarning = '--- Homebase: check Tailscale Serve ---';
+const verifyServeLine = 'Check that `tailscale serve status --json` works, then re-run the update.';
+const portMismatchLine = (originPort, servePort, where) =>
+  `Make the Tailscale origin port (${originPort}) match the Serve HTTPS port (${servePort}) in ${where}, then re-run the update.`;
 const serveStatus = (Proxy, port = 8443) => JSON.stringify({Web: {
   [`home.test.ts.net:${port}`]: {Handlers: {'/': {Proxy}}},
 }});
@@ -91,11 +96,11 @@ function installerTest(name, run) {
     const config = path.join(dir('xdg/homebase'), 'config.json');
     const unit = path.join(dir('xdg/systemd/user'), 'homebase.service');
     const src = dir('source'), log = path.join(root, 'calls.jsonl');
-    for (const file of ['install.sh', 'uninstall.sh', 'config.example.json']) {
-      copyFileSync(new URL('../' + file, import.meta.url), path.join(src, file));
-    }
     for (const file of ['dist/index.html', 'server/index.mjs', 'system/install-power.py']) {
       writeFileSync(path.join(dir(path.join('source', path.dirname(file))), path.basename(file)), 'new release\n');
+    }
+    for (const file of ['install.sh', 'uninstall.sh', 'config.example.json', 'server/authz.mjs']) {
+      copyFileSync(new URL('../' + file, import.meta.url), path.join(src, file));
     }
 
     const env = {
@@ -121,7 +126,7 @@ function installerTest(name, run) {
       return result.stdout.trim();
     };
     const install = async (scenario, args = ['--prefix', prefix, '--no-start'],
-      {fromUpdater = false, withoutTailscale = false, healthyTcp = false} = {}) => {
+      {fromUpdater = false, withoutTailscale = false, healthyTcp = false, withoutTerminal = false} = {}) => {
       if (withoutTailscale) rmSync(path.join(stubBin, 'tailscale'));
       if (healthyTcp) {
         const nodeHealth = path.join(stubBin, 'node-health');
@@ -140,25 +145,40 @@ exec node "$@"
         const updateLog = path.join(dir('home/.local/state/homebase'), 'update.log');
         result = await exec('bash', ['-c', 'exec >>"$1" 2>&1; shift; exec bash install.sh "$@"', 'updater', updateLog, ...args], scenario);
         result.output = readFileSync(updateLog, 'utf8');
+      } else if (withoutTerminal) {
+        result = await exec('setsid', ['--wait', 'bash', '-c',
+          'if { true </dev/tty; } 2>/dev/null; then echo "unexpected controlling terminal" >&2; exit 97; fi; exec bash install.sh "$@"',
+          'no-terminal', ...args], scenario);
       } else {
         result = await exec('bash', ['install.sh', ...args], scenario);
       }
       const calls = readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
       return {...result, calls};
     };
-    await run({install, git, exec, config, readConfig: () => JSON.parse(readFileSync(config, 'utf8')), unit, prefix, src, socket: path.join(runtime, 'homebase/serve.sock')});
+    await run({t, install, git, exec, config, readConfig: () => JSON.parse(readFileSync(config, 'utf8')), unit, prefix, src, socket: path.join(runtime, 'homebase/serve.sock')});
   });
 }
 
 const migrationAttempts = calls => calls.filter(({command, args}) => command === 'sudo' || command === 'tailscale' && args[0] === 'serve' && args[1] === '--bg');
 const configWithOrigin = config => writeFileSync(config, JSON.stringify({port: 8787, tailscale: {origin}}));
-const recoveryBlock = output => output.split(startRecovery + '\n')[1]?.split('\n--- end ---')[0]?.split('\n');
+const messageBlock = (output, header) => output.match(new RegExp(`^${header}\\n([\\s\\S]*?)^--- end ---$`, 'm'))?.[1].trimEnd().split('\n');
+const recoveryBlock = output => messageBlock(output, startRecovery);
 const assertRecovery = result => {
   assert.equal(result.status, 1, result.output);
   assert.ok(result.output.includes(startRecovery), result.output);
   assert.ok(result.output.includes('\n--- end ---'), result.output);
   assert.match(result.output, /private socket/);
   assert.doesNotMatch(result.output, /set --operator/);
+  assert.ok(!result.calls.some(({command, args}) => command === 'systemctl' && args.includes('restart')));
+};
+
+const assertMigrationAbort = (result, action) => {
+  assert.equal(result.status, 1, result.output);
+  const block = messageBlock(result.output, startMigrationAbort);
+  assert.ok(block, result.output);
+  assert.equal(block[0], action);
+  assert.equal(block.at(-1), action);
+  assert.doesNotMatch(result.output, /sudo password|one-time sudo step/);
   assert.ok(!result.calls.some(({command, args}) => command === 'systemctl' && args.includes('restart')));
 };
 
@@ -205,6 +225,14 @@ installerTest('a controlling terminal allows prompting even with piped stdin', a
   assert.match(result.output, /Tailscale requires sudo/);
 });
 
+installerTest('POSIXLY_CORRECT without a controlling terminal still prints sudo recovery', async ({t, install, config}) => {
+  if (!toolPaths.has('setsid')) return t.skip('requires setsid to guarantee no controlling terminal');
+  configWithOrigin(config);
+  const result = await install({...denied, POSIXLY_CORRECT: '1', HOMEBASE_INSTALL_INTERACTIVE: undefined}, undefined, {withoutTerminal: true});
+  assertRecovery(result);
+  assert.equal(recoveryBlock(result.output)[0], recoveryLine(getCommand));
+});
+
 installerTest('permission failure leaves the prefix, config, unit and running service untouched', async ({install, config, unit, prefix, socket}) => {
   configWithOrigin(config);
   const oldConfig = readFileSync(config, 'utf8');
@@ -226,27 +254,33 @@ installerTest('permission failure leaves the prefix, config, unit and running se
   assert.ok(!result.calls.some(({command, args}) => command === 'tailscale' && args[0] === 'version'));
 });
 
-installerTest('the dashboard surfaces the tarball recovery command in job.error', async ({install, exec, git, config, src}) => {
+installerTest('the dashboard surfaces the first line of either installer abort block in job.error', async ({install, exec, git, config, src}) => {
   configWithOrigin(config);
-  const result = await install(denied);
-  assertRecovery(result);
   const updateOutput = path.join(src, 'installer-output.log');
   copyFileSync(new URL('../server/update.mjs', import.meta.url), path.join(src, 'server/update.mjs'));
   writeFileSync(path.join(src, 'server/config.mjs'), 'export const ROOT = process.cwd(), config = {updates: {check: true}};\n');
   writeFileSync(path.join(src, 'package.json'), '{"version":"1.17.0"}\n');
   mkdirSync(path.join(src, 'src'));
   await fastForward(git, src);
-  writeFileSync(updateOutput, result.output);
-  const status = await exec('node', ['--input-type=module', '-e', `
-    import {writeSync} from 'node:fs';
-    import {applyUpdate} from './server/update.mjs';
-    globalThis.fetch = async () => ({ok: true, json: async () => ({tag_name: 'v2.0.0'})});
-    writeSync(1, JSON.stringify((await applyUpdate()).job));
-  `], {STUB_UPDATE_OUTPUT: updateOutput});
-  assert.equal(status.status, 0, status.output);
-  const job = JSON.parse(status.stdout);
-  assert.equal(job.state, 'failed');
-  assert.equal(job.error, recoveryLine(getCommand));
+  for (const [scenario, action] of [
+    [denied, recoveryLine(getCommand)],
+    [{STUB_SERVE_STATUS_EXIT: '1'}, verifyServeLine],
+    [{STUB_UNIT_ENV: 'HOMEBASE_TAILSCALE_ORIGIN=https://home.test.ts.net'}, portMismatchLine(443, 8443, 'the systemd unit drop-in')],
+  ]) {
+    const result = await install(scenario);
+    assert.equal(result.status, 1, result.output);
+    writeFileSync(updateOutput, result.output);
+    const status = await exec('node', ['--input-type=module', '-e', `
+      import {writeSync} from 'node:fs';
+      import {applyUpdate} from './server/update.mjs';
+      globalThis.fetch = async () => ({ok: true, json: async () => ({tag_name: 'v2.0.0'})});
+      writeSync(1, JSON.stringify((await applyUpdate()).job));
+    `], {STUB_UPDATE_OUTPUT: updateOutput});
+    assert.equal(status.status, 0, status.output);
+    const job = JSON.parse(status.stdout);
+    assert.equal(job.state, 'failed');
+    assert.equal(job.error, action);
+  }
 });
 
 async function fastForward(git, src) {
@@ -353,13 +387,35 @@ installerTest('migrates the legacy handler on the existing non-default HTTPS por
   assert.deepEqual(migrationAttempts(result.calls).map(({args}) => args), [['serve', '--bg', '--https=9443', 'unix:' + socket]]);
 });
 
+installerTest('an implicit HTTPS origin port selects the legacy handler on 443', async ({install, config, socket}) => {
+  writeFileSync(config, JSON.stringify({tailscale: {origin: 'https://home.test.ts.net'}}));
+  const status = JSON.stringify({Web: {...JSON.parse(serveStatus(oldTarget)).Web, ...JSON.parse(serveStatus(oldTarget, 443)).Web}});
+  const result = await install({STUB_SERVE_STATUS: status});
+  assert.equal(result.status, 0, result.output);
+  assert.deepEqual(migrationAttempts(result.calls).map(({args}) => args), [['serve', '--bg', '--https=443', 'unix:' + socket]]);
+});
+
 installerTest('an explicitly configured HTTPS port mismatch stops before changing anything', async ({install, prefix, unit}) => {
   const result = await install({STUB_UNIT_ENV: 'HOMEBASE_TAILSCALE_ORIGIN=https://home.test.ts.net:443'});
-  assertRecovery(result);
-  assert.match(result.output, /origin port 443 .*Serve HTTPS port 8443/i);
+  assertMigrationAbort(result, portMismatchLine(443, 8443, 'the systemd unit drop-in'));
   assert.deepEqual(migrationAttempts(result.calls), []);
   assert.deepEqual(readdirSync(prefix), []);
   assert.equal(existsSync(unit), false);
+});
+
+installerTest('an implicit HTTP origin port is checked against the existing HTTPS handler', async ({install, config}) => {
+  writeFileSync(config, JSON.stringify({tailscale: {origin: 'http://home.test.ts.net'}}));
+  const result = await install({});
+  assertMigrationAbort(result, portMismatchLine(80, 8443, `the Homebase config (${config})`));
+  assert.deepEqual(migrationAttempts(result.calls), []);
+});
+
+installerTest('a non-sudo dashboard abort restores the previous checkout', async ({install, config, git, src}) => {
+  configWithOrigin(config);
+  const {previous} = await fastForward(git, src);
+  const result = await install({STUB_SERVE_STATUS_EXIT: '1'}, ['--in-place'], {fromUpdater: true});
+  assertMigrationAbort(result, verifyServeLine);
+  assert.equal(await git('rev-parse', 'HEAD'), previous);
 });
 
 for (const [problem, status] of [
@@ -369,7 +425,7 @@ for (const [problem, status] of [
   installerTest(`Serve status ${problem}: aborts before changing anything`, async ({install, config, prefix, unit}) => {
     configWithOrigin(config);
     const result = await install(status);
-    assertRecovery(result);
+    assertMigrationAbort(result, verifyServeLine);
     assert.match(result.output, /cannot verify.*Serve/i);
     assert.deepEqual(migrationAttempts(result.calls), []);
     assert.deepEqual(readdirSync(prefix), []);
@@ -385,12 +441,65 @@ installerTest('missing Tailscale warns and still installs for local access', asy
   assert.ok(existsSync(unit));
 });
 
+installerTest('--tailscale fails before installing when Tailscale is missing', async ({install, prefix, unit}) => {
+  const result = await install({}, ['--prefix', prefix, '--no-start', '--tailscale'], {withoutTailscale: true});
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /^error: --tailscale: tailscale is not installed\.$/m);
+  assert.deepEqual(readdirSync(prefix), []);
+  assert.equal(existsSync(unit), false);
+});
+
 installerTest('--tailscale points Serve at the socket even without a legacy TCP target', async ({install, readConfig, prefix, socket}) => {
   const result = await install({STUB_SERVE_STATUS: '{}'}, ['--prefix', prefix, '--no-start', '--tailscale']);
   assert.equal(result.status, 0, result.output);
   assert.deepEqual(readConfig().tailscale, {origin, login: 'cli@example.test', socket});
   assert.deepEqual(migrationAttempts(result.calls).map(({args}) => args), [['serve', '--bg', '--https=8443', 'unix:' + socket]]);
 });
+
+installerTest('--tailscale rewrites a nonmatching config origin after Serve is reset', async ({install, config, prefix, readConfig, socket}) => {
+  writeFileSync(config, JSON.stringify({tailscale: {origin: 'https://home.test.ts.net:9443'}}));
+  const result = await install({STUB_SERVE_STATUS: '{}'}, ['--prefix', prefix, '--no-start', '--tailscale']);
+  assert.equal(result.status, 0, result.output);
+  assert.deepEqual(readConfig().tailscale, {origin, login: 'cli@example.test', socket});
+  assert.deepEqual(migrationAttempts(result.calls).map(({args}) => args), [['serve', '--bg', '--https=8443', 'unix:' + socket]]);
+});
+
+installerTest('--tailscale rejects a nonmatching drop-in origin after Serve is reset', async ({install, prefix, unit}) => {
+  const result = await install({STUB_SERVE_STATUS: '{}', STUB_UNIT_ENV: 'HOMEBASE_TAILSCALE_ORIGIN=https://home.test.ts.net:9443'},
+    ['--prefix', prefix, '--no-start', '--tailscale']);
+  assertMigrationAbort(result, portMismatchLine(9443, 8443, 'the systemd unit drop-in'));
+  assert.deepEqual(migrationAttempts(result.calls), []);
+  assert.equal(existsSync(unit), false);
+});
+
+installerTest('empty Serve status is treated as an empty config', async ({install, prefix, readConfig, socket}) => {
+  const result = await install({STUB_SERVE_STATUS: ''}, ['--prefix', prefix, '--no-start', '--tailscale']);
+  assert.equal(result.status, 0, result.output);
+  assert.deepEqual(readConfig().tailscale, {origin, login: 'cli@example.test', socket});
+  assert.deepEqual(migrationAttempts(result.calls).map(({args}) => args), [['serve', '--bg', '--https=8443', 'unix:' + socket]]);
+});
+
+for (const [label, status, port, targets] of [
+  ['other configured targets', JSON.stringify({Web: {'home.test.ts.net:9443': {Handlers: {
+    '/': {Proxy: 'http://localhost:8787'}, '/other': {Proxy: 'http://127.0.0.1:9999'},
+  }}}}), 9443, ['http://localhost:8787', 'http://127.0.0.1:9999']],
+  ['no Web config', '{}', 8443, []],
+]) {
+  installerTest(`an upgrade warns and continues when Serve has ${label}`, async ({install, config, unit, socket}) => {
+    writeFileSync(config, JSON.stringify({tailscale: {origin: `https://home.test.ts.net:${port}`}}));
+    const result = await install({STUB_SERVE_STATUS: status});
+    assert.equal(result.status, 0, result.output);
+    assert.ok(existsSync(unit));
+    const block = messageBlock(result.output, startServeWarning);
+    assert.ok(block, result.output);
+    assert.match(block.join('\n'), /2\.0 refuses remote requests over TCP/);
+    if (targets.length) {
+      for (const target of targets) assert.ok(block.includes(`  ${target}`), result.output);
+    } else assert.ok(block.includes('Remote access is not configured in Tailscale Serve.'), result.output);
+    assert.ok(block.includes(`sudo tailscale serve --bg --https=${port} unix:${socket}`), result.output);
+    assert.deepEqual(migrationAttempts(result.calls), []);
+  });
+}
 
 installerTest('fresh --tailscale install succeeds if setting Serve needs sudo', async ({install, readConfig, prefix, unit, socket}) => {
   const result = await install({...denied, STUB_SERVE_STATUS: '{}'}, ['--prefix', prefix, '--no-start', '--tailscale']);
@@ -433,8 +542,8 @@ installerTest('post-migration restart failure prints how to restore the TCP targ
   assert.ok(result.calls.indexOf(serve) < result.calls.indexOf(restart));
 });
 
-installerTest('healthy TCP startup waits for the configured socket and warns if it never appears', async ({install, config, prefix, socket}) => {
-  configWithOrigin(config);
+installerTest('the unit port override is reported and TCP probes use the effective port', async ({install, config, prefix, socket}) => {
+  writeFileSync(config, JSON.stringify({tailscale: {origin, login: 'owner@example.test'}}));
   const result = await install({
     STUB_RESTART_EXIT: '0', STUB_UNIT_ENV: 'HOMEBASE_PORT=8888',
     STUB_SERVE_STATUS: serveStatus('http://127.0.0.1:8888'),
@@ -444,6 +553,22 @@ installerTest('healthy TCP startup waits for the configured socket and warns if 
   const probes = result.calls.filter(({command}) => command === 'node-health');
   assert.equal(probes.length, 3);
   assert.ok(probes.every(({url}) => url === 'http://127.0.0.1:8888/'));
-  assert.match(result.output, /warning:.*socket.*journalctl --user -u homebase -n 50/i);
-  assert.ok(result.output.includes(socket));
+  assert.match(result.output, /^note: HOMEBASE_PORT=8888 in the systemd unit overrides --port 9999; edit the drop-in to change the port\.$/m);
 });
+
+for (const [label, tailscale, roles, unitEnv, waits] of [
+  ['no login or roles', {origin}, undefined, '', false],
+  ['an invalid role', {origin}, {'user@example.test': 'invalid'}, '', false],
+  ['no origin', {login: 'owner@example.test'}, {'user@example.test': 'viewer'}, '', false],
+  ['a config login', {origin, login: 'owner@example.test'}, undefined, '', true],
+  ['a unit login', {origin}, undefined, 'HOMEBASE_TAILSCALE_LOGIN=owner@example.test', true],
+  ['a config role', {origin}, {'user@example.test': 'viewer'}, '', true],
+]) {
+  installerTest(`socket wait follows server configuration with ${label}`, async ({install, config, prefix, socket}) => {
+    writeFileSync(config, JSON.stringify({tailscale, access: {roles}}));
+    const result = await install({STUB_RESTART_EXIT: '0', STUB_UNIT_ENV: unitEnv}, ['--prefix', prefix], {healthyTcp: true});
+    assert.equal(result.status, 0, result.output);
+    assert.equal(result.calls.filter(({command}) => command === 'node-health').length, waits ? 3 : 1);
+    assert.equal(result.output.includes(`warning: Homebase started, but the private Serve socket ${socket} did not appear.`), waits, result.output);
+  });
+}

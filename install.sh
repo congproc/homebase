@@ -43,7 +43,7 @@ READ_CONFIG="$CONFIG"
 [ -f "$READ_CONFIG" ] || READ_CONFIG="$SRC/config.example.json"
 UNIT_ENV="$(systemctl --user show homebase.service -p Environment --value)" || UNIT_ENV=""
 {
-  IFS=' ' read -r LEGACY_PORT UNIT_PORT REMOTE ORIGIN_PORT UNIT_SOCKET &&
+  IFS=' ' read -r LEGACY_PORT UNIT_PORT REMOTE ORIGIN_PORT UNIT_ORIGIN UNIT_SOCKET EXPECT_SOCKET &&
   IFS= read -r -d '' CONFIG_SOCK
 } < <(printf '%s' "$UNIT_ENV" | "$NODE" -e '
   const fs = require("node:fs");
@@ -51,17 +51,31 @@ UNIT_ENV="$(systemctl --user show homebase.service -p Environment --value)" || U
   // systemctl may quote an entire assignment or just its value.
   const words = fs.readFileSync(0, "utf8").match(/(?:[^\s"\x27\\]|\\[\s\S]|"(?:[^"\\]|\\[\s\S])*"|\x27(?:[^\x27\\]|\\[\s\S])*\x27)+/g) ?? [];
   const env = new Map(words.map(word => word.replace(/\\([\s\S])|["\x27]/g, (_, escaped) => escaped ?? "").split(/=(.*)/s, 2)));
-  const origin = env.get("HOMEBASE_TAILSCALE_ORIGIN") || config.tailscale?.origin;
-  // URL.port drops explicit default ports such as :443.
-  const originPort = String(origin ?? "").match(/^https?:\/\/[^/?#]*:([0-9]+)(?=[/?#]|$)/i)?.[1];
+  const unitOrigin = env.get("HOMEBASE_TAILSCALE_ORIGIN");
+  const origin = unitOrigin || config.tailscale?.origin;
+  let originPort = 0;
+  if (origin) {
+    try {
+      const url = new URL(origin);
+      if (url.protocol === "https:") originPort = url.port || 443;
+      if (url.protocol === "http:") originPort = url.port || 80;
+    } catch {}
+  }
+  const login = env.get("HOMEBASE_TAILSCALE_LOGIN") || config.tailscale?.login;
+  const roles = config.access?.roles;
+  const {isRole} = require(process.argv[2]);
+  const hasRole = roles && typeof roles === "object" && !Array.isArray(roles) &&
+    Object.entries(roles).some(([name, role]) => name.length > 0 && name.length <= 254 && isRole(role));
+  const expectSocket = origin && (login || hasRole);
   const unitPort = env.get("HOMEBASE_PORT");
   const port = Number(unitPort || config.port) || 8787;
   const unitSocket = env.get("HOMEBASE_SERVE_SOCKET");
   const socket = unitSocket || config.tailscale?.socket;
   const valid = typeof socket === "string" && require("node:path").isAbsolute(socket) && !socket.includes("\0") && Buffer.byteLength(socket) <= 100;
-  const settings = [port, Number(Boolean(unitPort)), Number(Boolean(origin)), Number(originPort ?? 0), Number(Boolean(unitSocket))];
+  const settings = [port, Number(Boolean(unitPort)), Number(Boolean(origin)), Number(originPort),
+    Number(Boolean(unitOrigin)), Number(Boolean(unitSocket)), Number(Boolean(expectSocket))];
   process.stdout.write(settings.join(" ") + "\n" + (valid ? socket : "") + "\0");
-' "$READ_CONFIG") || die "could not read $READ_CONFIG"
+' "$READ_CONFIG" "$SRC/server/authz.mjs") || die "could not read $READ_CONFIG"
 
 RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 SOCK="$RUNTIME_DIR/homebase/serve.sock"
@@ -93,7 +107,7 @@ has_controlling_terminal() {
     0) return 1 ;;
     1) return 0 ;;
   esac
-  { : </dev/tty; } 2>/dev/null
+  { true </dev/tty; } 2>/dev/null
 }
 
 sudo_with_terminal() {
@@ -144,15 +158,20 @@ serve_recovery_block() {
   } >&2
 }
 
+report_unrestarted_checkout() {
+  local git_prefix
+  [ "$IN_PLACE" -eq 1 ] && git_prefix="$(git -C "$SRC" rev-parse --show-prefix 2>/dev/null)" && [ -z "$git_prefix" ] || return 1
+  if ! has_controlling_terminal && restore_previous_checkout; then
+    printf '%s\n' 'Restored the previous checkout. The service was not restarted.' >&2
+  else
+    printf '%s\n' 'The files on disk are already the new version. The service was not restarted.' >&2
+  fi
+}
+
 abort_serve_migration() {
-  local command git_prefix
-  if [ "$IN_PLACE" -eq 1 ] && git_prefix="$(git -C "$SRC" rev-parse --show-prefix 2>/dev/null)" && [ -z "$git_prefix" ]; then
+  local command
+  if report_unrestarted_checkout; then
     printf -v command 'cd %q && git pull --ff-only && ./install.sh --in-place' "$SRC"
-    if ! has_controlling_terminal && restore_previous_checkout; then
-      printf '%s\n' 'Restored the previous checkout. The service was not restarted.' >&2
-    else
-      printf '%s\n' 'The files on disk are already the new version. The service was not restarted.' >&2
-    fi
   else
     command='curl -fsSL https://raw.githubusercontent.com/congproc/homebase/main/get.sh | bash'
     if [ "$TAILSCALE" -eq 1 ]; then command+=' -s --'; fi
@@ -162,16 +181,26 @@ abort_serve_migration() {
   exit 1
 }
 
+abort_serve_check() {
+  report_unrestarted_checkout || true
+  {
+    printf '\n%s\n' '--- Homebase cannot migrate Tailscale Serve ---'
+    printf '%s\n' "$1" "$2" "$1" '--- end ---'
+  } >&2
+  exit 1
+}
+
 read_serve_target() {
   tailscale serve status --json | "$NODE" -e '
     const [socket, legacy, originPort] = process.argv.slice(1);
     let status;
-    try { status = JSON.parse(require("node:fs").readFileSync(0, "utf8")); }
+    try { status = JSON.parse(require("node:fs").readFileSync(0, "utf8").trim() || "{}"); }
     catch { process.exit(1); }
     const isMap = value => value && typeof value === "object" && !Array.isArray(value);
     const web = status?.Web ?? {};
     if ((status !== null && !isMap(status)) || !isMap(web)) process.exit(1);
     const legacyPorts = [], socketPorts = [];
+    const proxyTargets = new Set();
     for (const [hostPort, entry] of Object.entries(web)) {
       const handlers = entry?.Handlers ?? {};
       const port = Number(hostPort.match(/:([0-9]+)$/)?.[1]);
@@ -179,31 +208,45 @@ read_serve_target() {
       const targets = Object.values(handlers).map(handler => handler?.Proxy);
       if (targets.includes(legacy) || targets.includes(legacy + "/")) legacyPorts.push(port);
       if (targets.includes(socket)) socketPorts.push(port);
+      for (const target of targets) if (typeof target === "string" && target) proxyTargets.add(target);
     }
     const bestPort = ports => ports.find(port => port === Number(originPort)) ?? ports[0];
     if (legacyPorts.length) console.log("legacy", bestPort(legacyPorts));
     else if (socketPorts.length) console.log("socket", bestPort(socketPorts));
-    else console.log("other", 8443);
+    else {
+      console.log("other", 8443);
+      if (!Object.keys(web).length) console.log("Remote access is not configured in Tailscale Serve.");
+      else if (!proxyTargets.size) console.log("Tailscale Serve has no proxy targets configured.");
+      else {
+        console.log("Current Tailscale Serve proxy targets:");
+        for (const target of proxyTargets) console.log("  " + JSON.stringify(target).slice(1, -1));
+      }
+    }
   ' "unix:$SOCK" "$LEGACY_TARGET" "$ORIGIN_PORT"
 }
 
 TS_HOST="" SERVE_REPOINTED=0 SERVE_DEFERRED=0
 if [ "$REMOTE" -eq 1 ] || [ "$TAILSCALE" -eq 1 ]; then
   if ! command -v tailscale >/dev/null; then
+    [ "$TAILSCALE" -eq 0 ] || die "--tailscale: tailscale is not installed."
     printf '%s\n' 'warning: Tailscale is not installed. Remote access cannot work without Tailscale.' >&2
   else
     SERVE_MATCH="$(read_serve_target)" ||
-      abort_serve_migration 'Cannot verify Tailscale Serve. Check that tailscale serve status --json succeeds and returns readable status before retrying.'
+      abort_serve_check 'Check that `tailscale serve status --json` works, then re-run the update.' 'Cannot verify Tailscale Serve.'
     read -r SERVE_TARGET SERVE_PORT <<< "$SERVE_MATCH"
     if [ "$ORIGIN_PORT" != 0 ] && [ "$ORIGIN_PORT" != "$SERVE_PORT" ] &&
-      { [ "$SERVE_TARGET" != other ] || [ "$TAILSCALE" -eq 1 ]; }; then
-      abort_serve_migration "Configured Tailscale origin port $ORIGIN_PORT differs from Serve HTTPS port $SERVE_PORT. Correct the port mismatch before retrying."
+      { [ "$SERVE_TARGET" != other ] || { [ "$TAILSCALE" -eq 1 ] && [ "$UNIT_ORIGIN" -eq 1 ]; }; }; then
+      ORIGIN_LOCATION="the Homebase config ($CONFIG)"
+      if [ "$UNIT_ORIGIN" -eq 1 ]; then ORIGIN_LOCATION='the systemd unit drop-in'; fi
+      abort_serve_check "Make the Tailscale origin port ($ORIGIN_PORT) match the Serve HTTPS port ($SERVE_PORT) in $ORIGIN_LOCATION, then re-run the update." \
+        'Homebase stopped before changing Serve or restarting the service.'
     fi
     if [ "$TAILSCALE" -eq 1 ]; then
       read -r TS_HOST TS_LOGIN < <(tailscale status --json | "$NODE" -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s),u=j.User?.[j.Self.UserID];console.log(j.Self.DNSName.replace(/\.$/,""),u?.LoginName||"")})') \
         || die "--tailscale: could not read tailscale status (is it logged in?)."
       [ -n "$TS_LOGIN" ] || die "--tailscale: this device has no user login (tagged devices are not supported)."
       REMOTE=1
+      EXPECT_SOCKET=1
     fi
     if [ "$SERVE_TARGET" = legacy ] || { [ "$TAILSCALE" -eq 1 ] && [ "$SERVE_TARGET" = other ]; }; then
       printf -v SERVE_COMMAND 'sudo tailscale serve --bg --https=%s %q' "$SERVE_PORT" "unix:$SOCK"
@@ -219,6 +262,13 @@ if [ "$REMOTE" -eq 1 ] || [ "$TAILSCALE" -eq 1 ]; then
       else
         SERVE_DEFERRED=1
       fi
+    elif [ "$SERVE_TARGET" = other ]; then
+      WARNING_PORT="$ORIGIN_PORT"
+      if [ "$WARNING_PORT" -eq 0 ]; then WARNING_PORT=8443; fi
+      printf '\n%s\n%s\n%s\n%s\n' '--- Homebase: check Tailscale Serve ---' \
+        'Homebase 2.0 refuses remote requests over TCP.' "${SERVE_MATCH#*$'\n'}" \
+        'Run this command on the server to point Serve at the private socket:' >&2
+      printf 'sudo tailscale serve --bg --https=%s %q\n%s\n' "$WARNING_PORT" "unix:$SOCK" '--- end ---' >&2
     fi
   fi
 fi
@@ -241,7 +291,14 @@ config_set() {
   "$NODE" -e 'const fs=require("fs"),[f,k,v]=process.argv.slice(1),c=JSON.parse(fs.readFileSync(f,"utf8"));let o=c,ks=k.split(".");for(const p of ks.slice(0,-1))o=o[p]??={};o[ks.at(-1)]=JSON.parse(v);fs.writeFileSync(f,JSON.stringify(c,null,2)+"\n",{mode:0o600});' "$CONFIG" "$1" "$2"
 }
 [ -z "$PORT" ] || config_set port "$PORT"
-if [ "$UNIT_PORT" -eq 1 ]; then PORT="$LEGACY_PORT"; else PORT="${PORT:-$LEGACY_PORT}"; fi
+if [ "$UNIT_PORT" -eq 1 ]; then
+  if [ -n "$PORT" ]; then
+    printf 'note: HOMEBASE_PORT=%s in the systemd unit overrides --port %s; edit the drop-in to change the port.\n' "$LEGACY_PORT" "$PORT" >&2
+  fi
+  PORT="$LEGACY_PORT"
+else
+  PORT="${PORT:-$LEGACY_PORT}"
+fi
 
 if [ -n "$TS_HOST" ]; then
   TS_ORIGIN="https://$TS_HOST"
@@ -286,14 +343,14 @@ if [ "$START" -eq 1 ]; then
   for _ in $(seq 1 20); do
     if "$NODE" -e 'fetch(process.argv[1]).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))' "http://127.0.0.1:$PORT/" 2>/dev/null; then
       OK=1
-      if [ "$REMOTE" -eq 0 ] || [ -S "$SOCK" ]; then break; fi
+      if [ "$EXPECT_SOCKET" -eq 0 ] || [ -S "$SOCK" ]; then break; fi
     else
       OK=0
     fi
     sleep 0.5
   done
   [ "$OK" -eq 1 ] || die "Homebase did not start; see: journalctl --user -u homebase -n 50"
-  if [ "$REMOTE" -eq 1 ] && [ ! -S "$SOCK" ]; then
+  if [ "$EXPECT_SOCKET" -eq 1 ] && [ ! -S "$SOCK" ]; then
     printf 'warning: Homebase started, but the private Serve socket %s did not appear. See journalctl --user -u homebase -n 50\n' "$SOCK" >&2
   fi
   say "Homebase is running: http://127.0.0.1:$PORT"

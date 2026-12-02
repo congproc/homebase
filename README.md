@@ -58,13 +58,17 @@ Homebase 2.0 moves Tailscale Serve from `http://127.0.0.1:PORT` to a private Uni
 
 If the dashboard update cannot set the socket target, it stops before replacing release files or restarting Homebase. For git checkouts, it restores the previous checkout when it can do so safely. Otherwise the checkout files stay on the new version and the service stays running without a restart until you complete the one-time step. Look for the recovery command in the dashboard or in `~/.local/state/homebase/update.log`. Run the command in a terminal on the server so the installer can prompt for your sudo password.
 
-If a tailnet request gets `403` after an update, check `~/.local/state/homebase/update.log` for the recovery command. On the server, run once for the default runtime socket:
+If the update reports “Homebase cannot migrate Tailscale Serve”, follow the displayed action to verify Serve status or match the origin port to the Serve HTTPS port before retrying.
+
+If the installer reports “Homebase: check Tailscale Serve”, the upgrade continues. The warning lists any current proxy targets and gives the command to point Serve at the private socket. Homebase 2.0 refuses remote requests over TCP.
+
+If a tailnet request gets `403` because Serve still targets TCP, use the recovery command in the response. The command below uses port 8443 and the default runtime socket.
 
 ```sh
 sudo tailscale serve --bg --https=8443 "unix:${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/homebase/serve.sock"
 ```
 
-Use your Serve HTTPS port if it differs from 8443. Use the path from `HOMEBASE_SERVE_SOCKET` or `tailscale.socket` if configured, or `$HOME/.local/state/homebase/serve.sock` if the runtime directory is unavailable.
+Use the HTTPS port from your configured Tailscale origin, or 443 if the origin omits the port. Use the path from `HOMEBASE_SERVE_SOCKET` or `tailscale.socket` if configured, or `$HOME/.local/state/homebase/serve.sock` if the runtime directory is unavailable.
 
 To roll back, re-run the Homebase **1.17** installer with `--tailscale` to point Serve back to `http://127.0.0.1:PORT` using the configured port.
 

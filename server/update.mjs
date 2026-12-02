@@ -64,7 +64,7 @@ export async function updateStatus() {
     const log = await readUpdateLog();
     const exit = log.match(/(?:^|\n)homebase-update-exit=(\d+)$/);
     if (exit && exit[1] !== '0') {
-      const fix = log.match(/^--- Homebase 2\.0 needs a one-time sudo step ---\n([^\n]+)\n[\s\S]*?^--- end ---$/m)?.[1].trim();
+      const fix = log.match(/^--- Homebase (?:2\.0 needs a one-time sudo step|cannot migrate Tailscale Serve) ---\n([^\n]+)\n[\s\S]*?^--- end ---$/m)?.[1].trim();
       job = {...job, state: 'failed', error: fix || 'The installer failed. See update log.'};
     } else if (exit) job = {...job, state: 'done'};
     else if (Date.now() - job.at > 300000) job = {...job, state: 'failed', error: 'The update did not finish within 5 minutes.'};

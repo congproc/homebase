@@ -47,7 +47,10 @@ export function requestAccess(headers, {transport = 'tcp', uid, selfUid = SELF_U
   const host = headers.host || '', origin = headers.origin;
   const remoteHost = parseRemoteHost(remoteOrigin);
   if (transport === 'tcp') {
-    if (host === remoteHost) return {allowed: false, error: `Remote access now uses a private socket. On the server run once: sudo tailscale serve --bg --https=8443 unix:${socketPath}`};
+    if (host === remoteHost) {
+      const port = new URL(remoteOrigin).port || '443';
+      return {allowed: false, error: `Remote access now uses a private socket. On the server run once: sudo tailscale serve --bg --https=${port} unix:${socketPath}`};
+    }
     if (Object.keys(headers).some(name => name.toLowerCase().startsWith('tailscale-'))) return {allowed: false, error: 'Forged identity header'};
     if (!localHosts.has(host)) return {allowed: false, error: 'Unrecognized dashboard host'};
     if (!Number.isInteger(uid) || uid < 0) return {allowed: false, error: 'Unable to verify the connecting user'};
