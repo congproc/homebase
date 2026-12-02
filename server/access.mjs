@@ -49,7 +49,11 @@ export function requestAccess(headers, {transport = 'tcp', uid, selfUid = SELF_U
     return {allowed: true, actor: {kind: 'local', login: null, transport}};
   }
   if (transport === 'serve') {
-    if (!remoteHost || host !== remoteHost) return {allowed: false, error: 'Unrecognized dashboard host'};
+    // X-Forwarded-Host is trusted only on the private socket because tailscaled overwrites it.
+    const forwardedHost = headers['x-forwarded-host'];
+    if (!remoteHost || forwardedHost !== remoteHost || forwardedHost.includes(',') || (host !== 'localhost' && host !== remoteHost)) {
+      return {allowed: false, error: 'Unrecognized dashboard host'};
+    }
     if (typeof owner !== 'string' || !owner || headers['tailscale-user-login'] !== owner) return {allowed: false, error: 'Access requires your authorized Tailscale account'};
     if (origin !== undefined && origin !== remoteOrigin) return {allowed: false, error: 'Origin denied'};
     return {allowed: true, actor: {kind: 'tailnet', login: owner, transport}};
