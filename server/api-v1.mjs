@@ -38,11 +38,12 @@ export function createV1Router({identity, agentVersion, platform, features, lega
 
   return {
     async handle({method, pathname, url, headers, readBody, actor}) {
-      if (!identity) return fail(500, 'internal', 'Host identity unavailable');
       const legacyPath = toLegacy(pathname);
       const suffix = legacyPath?.slice('/api/'.length);
       const get = method === 'GET' && V1_GET.includes(suffix);
       const post = method === 'POST' && V1_POST.includes(suffix);
+      if (!get && !post) return fail(404, 'not_found', 'Not found');
+      if (!identity) return fail(500, 'internal', 'Host identity unavailable');
 
       try {
         let payload;
@@ -56,7 +57,6 @@ export function createV1Router({identity, agentVersion, platform, features, lega
 
         const access = authorize(actor, method, legacyPath, payload);
         if (!access.allowed) return fail(403, 'forbidden', access.error);
-        if (!get && !post) return fail(404, 'not_found', 'Not found');
 
         if (suffix === 'identity') {
           return {status: 200, body: {

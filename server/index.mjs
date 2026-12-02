@@ -327,13 +327,14 @@ async function handle(req, res, transport) {
 
       const post = method === 'POST' && POST_PATHS.has(pathname);
       const get = method === 'GET' && (pathname === '/api/status' || Object.hasOwn(GET_ROUTES, pathname));
+      if (!get && !post) return reply(404, {error: 'Not found'});
       if (post) {
         if (!checkToken(req.headers)) return reply(403, {error: 'Refresh the dashboard and try again'});
         const body = await readRequestBody();
         if (!body.ok) return reply(body.status, {error: body.message});
       }
 
-      const permission = authorize(actor, method, get || post ? pathname : null, payload);
+      const permission = authorize(actor, method, pathname, payload);
       if (!permission.allowed) return reply(403, {code: 'forbidden', error: permission.error});
       try {
         if (post) return reply(200, await handlePost(pathname, payload));

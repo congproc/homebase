@@ -8,6 +8,7 @@ import {createAudit} from '../server/audit.mjs';
 const at = 1764665000123;
 const hostId = '550e8400-e29b-41d4-a716-446655440000';
 const entry = {actor: 'ops@example.com', role: 'operator', transport: 'serve', method: 'POST', path: '/api/v1/storage', outcome: 'ok'};
+const unknownDenial = {...entry, actor: 'unknown', role: null, outcome: 'denied'};
 
 async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(), 'hb-audit-'));
@@ -77,6 +78,93 @@ test('concurrent records land intact and in queue order', async t => {
   const ids = Array.from({length: 60}, (_, i) => `id-${i}`);
   await Promise.all(ids.map(id => audit.record({...entry, payload: {id}})));
   assert.deepEqual((await lines(file)).map(row => row.target), ids);
+});
+
+test('an unknown-denial flood is capped and summarized before the next authenticated record', async t => {
+  const file = await fixture(t);
+  const audit = createAudit({file, hostId, now: () => at});
+  for (let i = 0; i < 20; i++) {
+    audit.record(unknownDenial);
+    audit.record({...entry, payload: {id: `post-${i}`}});
+  }
+  for (let i = 20; i < 100; i++) audit.record(unknownDenial);
+  await audit.record({...entry, outcome: 'denied', payload: {id: 'authz-denial'}});
+  await audit.record({...unknownDenial, role: 'viewer', payload: {id: 'viewer-denial'}});
+
+  const records = await lines(file);
+  const unknown = records.filter(row => row.actor === 'unknown' && row.role === null);
+  assert.equal(unknown.length, 21);
+  assert.ok(unknown.slice(0, 20).every(row => row.path === unknownDenial.path && row.suppressed === undefined));
+  const summary = unknown.at(-1);
+  assert.equal(summary.at, at);
+  assert.equal(summary.hostId, hostId);
+  assert.equal(summary.outcome, 'denied');
+  assert.equal(summary.path, null);
+  assert.equal(summary.suppressed, 80);
+  assert.equal(records.at(-3), summary);
+  assert.equal(records.at(-1).target, 'viewer-denial');
+  assert.deepEqual(records.filter(row => row.actor === entry.actor).map(row => [row.target, row.outcome]), [
+    ...Array.from({length: 20}, (_, i) => [`post-${i}`, 'ok']), ['authz-denial', 'denied'],
+  ]);
+});
+
+test('unknown-denial tokens refill at 20 per minute and flush the suppression count once', async t => {
+  const file = await fixture(t);
+  let time = at;
+  const audit = createAudit({file, now: () => time});
+  for (let i = 0; i < 20; i++) audit.record(unknownDenial);
+  audit.record(unknownDenial);
+  time += 2_999;
+  audit.record(unknownDenial);
+  time++;
+  await audit.record(unknownDenial);
+  await audit.record(entry);
+
+  const records = await lines(file);
+  assert.equal(records.length, 23);
+  assert.equal(records[20].suppressed, 2);
+  assert.equal(records[20].at, time);
+  assert.equal(records[21].path, entry.path);
+  assert.equal(records[21].actor, 'unknown');
+  assert.equal(records[22].suppressed, undefined);
+});
+
+test('a full pending queue suppresses unknown denials and preserves authenticated writes', async t => {
+  const file = await fixture(t);
+  const audit = createAudit({file, now: () => at});
+  for (let i = 0; i < 1_001; i++) audit.record(entry);
+  for (let i = 0; i < 10; i++) audit.record(unknownDenial);
+  await audit.record(entry);
+  await audit.record(unknownDenial);
+
+  const records = await lines(file);
+  assert.equal(records.length, 1_004);
+  assert.equal(records.filter(row => row.actor === entry.actor).length, 1_002);
+  assert.equal(records[1_001].suppressed, 10);
+  assert.equal(records.at(-1).actor, 'unknown');
+  assert.equal(records.at(-1).path, unknownDenial.path);
+});
+
+test('audit truncates the pathname to 256 characters', async t => {
+  const file = await fixture(t);
+  const audit = createAudit({file});
+  const path = `/api/v1/${'x'.repeat(4_096)}`;
+  await audit.record({...unknownDenial, path});
+  const [record] = await lines(file);
+  assert.equal(record.path.length, 256);
+  assert.equal(record.path, path.slice(0, 256));
+});
+
+test('queued records capture their timestamps when called', async t => {
+  const file = await fixture(t);
+  let time = at;
+  const audit = createAudit({file, now: () => time});
+  audit.record(entry);
+  time++;
+  const pending = audit.record(entry);
+  time++;
+  await pending;
+  assert.deepEqual((await lines(file)).map(row => row.at), [at, at + 1]);
 });
 
 test('write failures log once, resolve without throwing, and permit later records', async t => {

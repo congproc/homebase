@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {PROTOCOL, apiCapabilities, createV1Router, envelope, errorEnvelope, toLegacy} from '../server/api-v1.mjs';
+import {authorize} from '../server/authz.mjs';
 
 const hostId = '550e8400-e29b-41d4-a716-446655440000';
 const identity = {hostId, displayName: 'homeserver', createdAt: 1000, warnings: ['machine-changed']};
@@ -145,17 +146,24 @@ test('GET authorization receives the actor and protects mirror and bootstrap han
 });
 
 test('unknown paths and unsupported methods return 404 not_found without entering handlers', async () => {
-  const router = makeRouter({checkToken: unexpected});
+  const router = makeRouter({authorize, checkToken: unexpected});
+  const actor = {role: 'owner'};
   for (const req of [
-    request('/api/status'),
-    request('/api/v1/'),
-    request('/api/v1/missing'),
-    request('/api/v1/action'),
-    request('/api/v1/identity', {method: 'POST'}),
-    request('/api/v1/status', {method: 'HEAD'}),
+    request('/api/v1/missing', {actor}),
+    request('/api/status', {actor}),
+    request('/api/v1/', {actor}),
+    request('/api/v1/action', {actor}),
+    request('/api/v1/status', {actor, method: 'POST'}),
+    request('/api/v1/status', {actor, method: 'DELETE'}),
   ]) {
     assertError(await router.handle(req), 404, 'not_found', 'Not found');
   }
+});
+
+test('a viewer receives 403 on a known operator route with real authorization', async () => {
+  const router = makeRouter({authorize});
+  const req = request('/api/v1/storage/trash', {actor: {role: 'viewer'}});
+  assertError(await router.handle(req), 403, 'forbidden', 'This needs the operator role');
 });
 
 test('missing identity returns 500 internal before dispatch', async () => {
