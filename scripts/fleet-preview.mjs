@@ -2,6 +2,7 @@
 // Dev-only visual preview of the /fleet page. It loads the built page (dist/) in a
 // headless browser at phone and desktop sizes, with every machine and card state
 // faked through request interception. Nothing real is contacted, and no server is started.
+/* global localStorage, sessionStorage -- used inside page.addInitScript, which runs in the browser */
 // Usage: node scripts/fleet-preview.mjs <out-dir> [playwright-core path] [chromium path]
 import {mkdir, readFile} from 'node:fs/promises';
 import {extname, join, resolve} from 'node:path';
@@ -80,7 +81,7 @@ async function shot(name, size, prepare, act) {
   page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|ERR_FAILED/.test(m.text())) errors.push(m.text()); });
   await prepare(page);
   await page.goto(`https://${SELF}/fleet`);
-  await page.waitForTimeout(900);
+  await page.waitForTimeout(1500);
   if (act) await act(page);
   const file = join(OUT, `${name}-${size}.png`);
   await page.screenshot({path: file, fullPage: true});
@@ -107,10 +108,15 @@ await shot('add-invalid', 'phone-360', async p => { await install(p); await seed
   await p.getByLabel(/tailnet address/i).fill('http://nope/path');
   await p.getByRole('button', {name: /verify/i}).click(); await p.waitForTimeout(300);
 });
+await shot('edit-mode', 'phone-390', async p => { await install(p); await seed(p); }, async p => {
+  await p.getByRole('button', {name: /^edit$/i}).click(); await p.waitForTimeout(200);
+});
 await shot('remove-confirm', 'phone-360', async p => { await install(p); await seed(p); }, async p => {
+  await p.getByRole('button', {name: /^edit$/i}).click();
   await p.getByRole('button', {name: /^remove /i}).first().click(); await p.waitForTimeout(200);
 });
 await shot('rename', 'phone-360', async p => { await install(p); await seed(p); }, async p => {
+  await p.getByRole('button', {name: /^edit$/i}).click();
   await p.getByRole('button', {name: /^rename /i}).first().click(); await p.waitForTimeout(200);
 });
 await browser.close();
