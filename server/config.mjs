@@ -6,6 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {parseTariff} from './tariff.mjs';
 import {parseOverrides} from './features.mjs';
 import {isRole} from './authz.mjs';
+import {parseAllowedOrigins} from './cors.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const home = os.homedir(), expand = p => typeof p === 'string' && p.startsWith('~/') ? path.join(home, p.slice(2)) : p;
@@ -72,7 +73,7 @@ export const config = Object.freeze({
   displayName: displayName && displayName.length <= 64 ? displayName : undefined,
   configPath: CONFIG_PATH.startsWith(home + '/') ? '~' + CONFIG_PATH.slice(home.length) : CONFIG_PATH,
   tailscale: {origin: process.env.HOMEBASE_TAILSCALE_ORIGIN || file.tailscale?.origin || undefined, login: owner, socket: serveSocket || defaultServeSocket},
-  access: Object.freeze({roles: parseRoles(file.access?.roles)}),
+  access: Object.freeze({roles: parseRoles(file.access?.roles), allowedOrigins: parseAllowedOrigins(file.access?.allowedOrigins)}),
   services,
   storage: {trashDays: Number.isInteger(file.storage?.trashDays) && file.storage.trashDays >= 0 && file.storage.trashDays <= 365 ? file.storage.trashDays : 7},
   hiddenUnits: ['server-night-sleep', 'snap.', ...(Array.isArray(file.hiddenUnits) ? file.hiddenUnits : [])],

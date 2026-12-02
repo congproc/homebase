@@ -3,6 +3,7 @@ import {createV1Router, errorEnvelope, V1_POST} from './api-v1.mjs';
 import {createAudit} from './audit.mjs';
 import {authorize} from './authz.mjs';
 import {config, ROOT} from './config.mjs';
+import {corsHeaders, fleetConnectSrc, FLEET_READ_PATHS} from './cors.mjs';
 import {loadIdentity} from './identity.mjs';
 import {prepareServeSocket, listenServeSocket} from './serve-socket.mjs';
 import {getPowerState, savePowerSettings} from './services.mjs';
@@ -133,14 +134,16 @@ const markViewed = async () => {
   if (age > 20000) await collect().catch(() => {}); else if (age > 6000) collect().catch(() => {});
 };
 
+const contentSecurityPolicy = connectSrc => `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src ${connectSrc}; manifest-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'`;
 const SECURITY_HEADERS = {'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Resource-Policy': 'same-origin',
-  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; manifest-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'"};
+  'Content-Security-Policy': contentSecurityPolicy("'self'")};
 const MIME = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.json': 'application/json', '.woff2': 'font/woff2'};
 const acceptsGzip = req => /\bgzip\b/i.test(req?.headers?.['accept-encoding'] || '');
 const sendBuf = (res, status, buf, gz, req) => {
   const useGz = gz && acceptsGzip(req);
   const body = useGz ? gz : buf;
-  res.writeHead(status, {...SECURITY_HEADERS, 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Content-Length': body.length, ...(useGz ? {'Content-Encoding': 'gzip', Vary: 'Accept-Encoding'} : {})});
+  const vary = useGz ? [res.getHeader('Vary'), 'Accept-Encoding'].filter(Boolean).join(', ') : undefined;
+  res.writeHead(status, {...SECURITY_HEADERS, 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Content-Length': body.length, ...(useGz ? {'Content-Encoding': 'gzip', Vary: vary} : {})});
   res.end(body);
 };
 const send = (res, status, data, req) => {
@@ -169,7 +172,7 @@ async function sendStatus(res, req) {
 }
 
 const staticCache = new Map();
-async function serveStatic(res, req, pathname) {
+async function serveStatic(res, req, pathname, headers = {}) {
   const root = resolve(ROOT, 'dist'), file = resolve(root, '.' + decodeURIComponent(pathname));
   if (!file.startsWith(root + '/') && file !== root) return send(res, 403, {error: 'Forbidden'}, req);
   const immutable = pathname.startsWith('/assets/');
@@ -190,11 +193,11 @@ async function serveStatic(res, req, pathname) {
     }
   }
   if (req.headers['if-none-match'] === entry.etag) {
-    res.writeHead(304, {...SECURITY_HEADERS, ETag: entry.etag, 'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache'});
+    res.writeHead(304, {...SECURITY_HEADERS, ...headers, ETag: entry.etag, 'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache'});
     res.end(); return;
   }
   const useGz = entry.gz && acceptsGzip(req), body = useGz ? entry.gz : entry.buf;
-  res.writeHead(200, {...SECURITY_HEADERS, 'Content-Type': entry.mime, 'Content-Length': body.length, ETag: entry.etag,
+  res.writeHead(200, {...SECURITY_HEADERS, ...headers, 'Content-Type': entry.mime, 'Content-Length': body.length, ETag: entry.etag,
     'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache', ...(useGz ? {'Content-Encoding': 'gzip', Vary: 'Accept-Encoding'} : {})});
   res.end(body);
 }
@@ -293,6 +296,17 @@ const v1 = createV1Router({
   features: () => snapshot?.features ?? resolveFeatures(detectFeatures({...featureConfig, which: {}}), config.features),
   legacyGet: (pathname, url) => GET_ROUTES[pathname](url),
   statusObject: async () => (await getStatusEntry()).data,
+  summary: async () => {
+    if (!snapshot || Date.now() - snapshot.at > 15_000) await collect();
+    const {uptime, cpu, memory: {percent, used, total}, disk} = snapshot;
+    return {
+      displayName: identity?.displayName ?? HOSTNAME,
+      uptime,
+      cpu: {percent: cpu},
+      memory: {percent, used, total},
+      disk: disk ? {...disk, mount: '/'} : null,
+    };
+  },
   legacyPost: handlePost,
   checkToken,
   authorize,
@@ -302,8 +316,11 @@ const v1Host = {hostId: identity?.hostId ?? null};
 async function handle(req, res, transport) {
   const url = URL.parse(req.url, 'http://localhost');
   const pathname = url?.pathname ?? '';
-  const isV1 = pathname.startsWith('/api/v1/');
   const {method} = req;
+  const cors = transport === 'serve' ? corsHeaders({method, pathname, origin: req.headers.origin, allowedOrigins: config.access.allowedOrigins}) : null;
+  if (cors) for (const [name, value] of Object.entries(cors)) res.setHeader(name, value);
+  const preflight = cors !== null && method === 'OPTIONS';
+  const isV1 = pathname.startsWith('/api/v1/');
   let actor, attemptedLogin, payload, auditError;
   const reply = (status, data) => {
     if (status >= 400) auditError = isV1 ? data.error.message : data.error;
@@ -315,14 +332,15 @@ async function handle(req, res, transport) {
     return body;
   };
   try {
-    const access = requestAccess(req.headers, {transport, uid: transport === 'tcp' ? await socketUid(req.socket) : undefined});
+    const access = requestAccess(req.headers, {transport, uid: transport === 'tcp' ? await socketUid(req.socket) : undefined, pathname, method});
     if (!access.allowed) {
       attemptedLogin = access.attemptedLogin;
       return reply(403, isV1 ? errorEnvelope(v1Host, 'forbidden', access.error) : {error: access.error});
     }
     actor = access.actor;
+    if (preflight) return res.writeHead(204, SECURITY_HEADERS).end();
     if (pathname === '/api' || pathname.startsWith('/api/')) {
-      await markViewed();
+      if (!((method === 'GET' || method === 'OPTIONS') && FLEET_READ_PATHS.includes(pathname))) await markViewed();
       if (isV1) {
         const {status, body} = await v1.handle({method, pathname, url, headers: req.headers, readBody: readRequestBody, actor});
         return reply(status, body);
@@ -347,13 +365,17 @@ async function handle(req, res, transport) {
         return reply(400, {error: String(error?.message ?? error)});
       }
     }
+    if (pathname === '/fleet' || pathname === '/fleet.html') {
+      const connectSrc = fleetConnectSrc({remoteOrigin: config.tailscale.origin, transport});
+      return await serveStatic(res, req, '/fleet.html', {'Content-Security-Policy': contentSecurityPolicy(connectSrc)});
+    }
     await serveStatic(res, req, url.pathname);
   } catch {
     const message = 'Unable to complete request';
     reply(500, isV1 ? errorEnvelope(v1Host, 'internal', message) : {error: message});
   } finally {
     const status = res.statusCode;
-    if (method === 'POST' || status === 403) {
+    if (!(preflight && res.statusCode === 204) && (method === 'POST' || status === 403)) {
       audit.record({
         actor: actor ? actor.login ?? 'local' : 'unknown', role: actor?.role ?? null,
         attemptedLogin, transport, method, path: pathname, payload,

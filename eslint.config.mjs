@@ -15,7 +15,7 @@ export default tseslint.config(
     rules: {...reactHooks.configs.recommended.rules, 'react-hooks/set-state-in-effect': 'off'},
   },
   {
-    files: ['server/**/*.mjs', 'scripts/**/*.mjs', 'tests/**/*.mjs', 'vite.config.ts'],
+    files: ['server/**/*.mjs', 'scripts/**/*.mjs', 'tests/**/*.mjs', 'src/**/*.mjs', 'vite.config.ts'],
     languageOptions: {globals: globals.node},
     rules: {'no-empty': ['error', {allowEmptyCatch: true}]},
   },

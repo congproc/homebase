@@ -90,6 +90,45 @@ test('cross-origin requests are rejected on each transport', () => {
   }
   for (const badOrigin of [origin, '']) assert.deepEqual(check({...local, origin: badOrigin}), {allowed: false, error: 'Origin denied'});
 });
+
+const fleetOrigin = 'https://other.tail7113f8.ts.net:8443';
+const fleetOptions = {transport: 'serve', allowedOrigins: [fleetOrigin]};
+const fleetHeaders = {...tailnet, origin: fleetOrigin};
+const fleetPaths = ['/api/v1/summary', '/api/v1/identity'];
+const originDenied = {allowed: false, error: 'Origin denied', attemptedLogin: owner};
+
+test('allowed origins may read the fleet paths over serve', () => {
+  for (const pathname of fleetPaths) {
+    for (const method of ['GET', 'OPTIONS']) {
+      assert.deepEqual(check(fleetHeaders, {...fleetOptions, method, pathname}), tailnetActor, `${method} ${pathname}`);
+    }
+  }
+});
+test('allowed origins are refused outside the fleet read paths', () => {
+  for (const [method, pathname] of [
+    ['GET', '/api/v1/status'], ['POST', '/api/v1/action'], ['GET', '/api/status'], ['OPTIONS', '/api/v1/status'],
+    ['POST', '/api/v1/summary'],
+  ]) {
+    assert.deepEqual(check(fleetHeaders, {...fleetOptions, method, pathname}), originDenied, `${method} ${pathname}`);
+  }
+});
+test('non-allowed origins stay denied on the fleet paths', () => {
+  for (const pathname of fleetPaths) {
+    assert.deepEqual(check({...fleetHeaders, origin: 'https://evil.tail7113f8.ts.net:8443'},
+      {...fleetOptions, method: 'GET', pathname}), originDenied, pathname);
+  }
+});
+test('the role check still applies to allowed origins', () => {
+  const login = 'other@example.com';
+  const access = check({...fleetHeaders, 'tailscale-user-login': login},
+    {...fleetOptions, roles: {}, method: 'GET', pathname: '/api/v1/summary'});
+  assert.deepEqual(access, {allowed: false, error: 'Access requires your authorized Tailscale account', attemptedLogin: login});
+});
+test('TCP ignores allowedOrigins', () => {
+  assert.deepEqual(check({...local, origin: fleetOrigin}, {allowedOrigins: [fleetOrigin], method: 'GET', pathname: '/api/v1/summary'}),
+    {allowed: false, error: 'Origin denied'});
+});
+
 test('unconfigured remote access fails closed', () => {
   assert.equal(check(tailnet, {transport: 'serve', remoteOrigin: null}).allowed, false);
   assert.equal(check(tailnet, {transport: 'serve', owner: null}).allowed, false);

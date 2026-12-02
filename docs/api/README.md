@@ -2,6 +2,8 @@
 
 The machine-readable contract lives in [openapi.json](./openapi.json) (`openapi: "3.1.0"`, `info.version: "1"`).
 
+Over Tailscale Serve, `/api/v1/identity` and `/api/v1/summary` are readable cross-origin (GET only, no credentials) from origins in `access.allowedOrigins`.
+
 ## Versioning Policy
 
 - **Path versioning:** The Homebase 2.0 agent API is served under `/api/v1/*`.
@@ -119,6 +121,6 @@ For `POST` endpoints whose required role varies with `body.action`, `x-homebase-
 
 | Role | Endpoints |
 | --- | --- |
-| `viewer` | `GET /api/v1/identity`, `GET /api/v1/capabilities`, `GET /api/v1/status`, `GET /api/v1/power`, `GET /api/v1/energy`, `GET /api/v1/profile`, `GET /api/v1/advisor`, `GET /api/v1/desktop`, `GET /api/v1/machine`, `GET /api/v1/update`, `GET /api/v1/alerts`, `GET /api/v1/traffic`, `GET /api/v1/ai/limits`, `GET /api/v1/storage` |
+| `viewer` | `GET /api/v1/identity`, `GET /api/v1/summary`, `GET /api/v1/capabilities`, `GET /api/v1/status`, `GET /api/v1/power`, `GET /api/v1/energy`, `GET /api/v1/profile`, `GET /api/v1/advisor`, `GET /api/v1/desktop`, `GET /api/v1/machine`, `GET /api/v1/update`, `GET /api/v1/alerts`, `GET /api/v1/traffic`, `GET /api/v1/ai/limits`, `GET /api/v1/storage` |
 | `operator` | `GET /api/v1/storage/trash`, `GET /api/v1/storage/cleanup`, `GET /api/v1/storage/item`, `GET /api/v1/storage/tree`, `POST /api/v1/action`, `POST /api/v1/alerts`, `POST /api/v1/traffic/control`, `POST /api/v1/profile`, `POST /api/v1/power`, `POST /api/v1/update` (`check`), `POST /api/v1/storage` (`scan`, `cancel`) |
 | `owner` | `POST /api/v1/machine`, `POST /api/v1/update` (`apply`), `POST /api/v1/storage` (`cleanup`, `delete-prepare`, `delete`, `delete-prepare-many`, `delete-many`, `trash-restore`, `trash-purge`) |

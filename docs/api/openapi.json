@@ -38,7 +38,7 @@
       "get": {
         "operationId": "getIdentity",
         "summary": "Get host bootstrap identity",
-        "description": "Returns the unenveloped bootstrap document identifying this Homebase agent, its persistent hostId, protocol compatibility, platform, enabled capabilities, and any identity warnings. Clients should verify hostId before trusting a saved endpoint.",
+        "description": "Returns the unenveloped bootstrap document identifying this Homebase agent, its persistent hostId, protocol compatibility, platform, enabled capabilities, and any identity warnings. Clients should verify hostId before trusting a saved endpoint. Over Tailscale Serve, this endpoint is readable cross-origin (GET only, no credentials) from origins in access.allowedOrigins.",
         "tags": [
           "bootstrap"
         ],
@@ -50,6 +50,35 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Identity"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/summary": {
+      "get": {
+        "operationId": "getSummary",
+        "summary": "Get the host summary for Fleet Glance",
+        "description": "Returns the host display name, uptime, CPU usage, memory usage, and root filesystem usage from the latest snapshot. Over Tailscale Serve, this endpoint is readable cross-origin (GET only, no credentials) from origins in access.allowedOrigins.",
+        "tags": [
+          "monitoring"
+        ],
+        "x-homebase-role": "viewer",
+        "responses": {
+          "200": {
+            "description": "Enveloped host summary.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SummaryEnvelope"
                 }
               }
             }
@@ -1634,6 +1663,65 @@
             "properties": {
               "data": {
                 "$ref": "#/components/schemas/CapabilitiesData"
+              }
+            }
+          }
+        ]
+      },
+      "Summary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["displayName", "uptime", "cpu", "memory", "disk"],
+        "properties": {
+          "displayName": {
+            "type": "string"
+          },
+          "uptime": {
+            "type": "number",
+            "description": "Host uptime in seconds."
+          },
+          "cpu": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["percent"],
+            "properties": {
+              "percent": {"type": "number"}
+            }
+          },
+          "memory": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["percent", "used", "total"],
+            "properties": {
+              "percent": {"type": "number"},
+              "used": {"type": "number", "description": "Used memory in bytes."},
+              "total": {"type": "number", "description": "Total memory in bytes."}
+            }
+          },
+          "disk": {
+            "type": ["object", "null"],
+            "description": "Root filesystem usage. Null when statfs fails.",
+            "additionalProperties": false,
+            "required": ["percent", "used", "total", "mount"],
+            "properties": {
+              "percent": {"type": "number"},
+              "used": {"type": "number", "description": "Used disk space in bytes."},
+              "total": {"type": "number", "description": "Total disk space in bytes."},
+              "mount": {"type": "string", "const": "/"}
+            }
+          }
+        }
+      },
+      "SummaryEnvelope": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Envelope"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/Summary"
               }
             }
           }

@@ -80,6 +80,28 @@ test('GET identity returns the flat bootstrap document', async () => {
   });
 });
 
+test('summary returns the viewer summary in the envelope', async () => {
+  const data = {
+    displayName: 'homeserver',
+    uptime: 3600,
+    cpu: {percent: 12},
+    memory: {percent: 50, used: 512, total: 1024},
+    disk: {percent: 25, used: 1024, total: 4096, mount: '/'},
+  };
+  const router = makeRouter({authorize, summary: async () => data});
+  assert.deepEqual(await router.handle(request('/api/v1/summary', {actor: {role: 'viewer'}})), {
+    status: 200, body: {protocol: 1, hostId, agentVersion, generatedAt: time, data},
+  });
+});
+
+test('summary does not collect data when authorization denies access', async t => {
+  const summary = t.mock.fn(unexpected);
+  const router = makeRouter({authorize, summary});
+  assertError(await router.handle(request('/api/v1/summary', {actor: {}})),
+    403, 'forbidden', 'This needs the viewer role');
+  assert.equal(summary.mock.callCount(), 0);
+});
+
 test('GET capabilities wraps the latest resolved feature states and API capabilities', async () => {
   let features = {ai: {on: false, detected: false, forced: false, reason: 'No AI agents found'}};
   const router = makeRouter({features: () => features});
@@ -174,8 +196,11 @@ test('missing identity returns 500 internal before dispatch', async () => {
 });
 
 test('unexpected router failures return 500 internal', async () => {
-  const router = makeRouter({features: () => { throw Error('Private failure'); }});
-  assertError(await router.handle(request('/api/v1/capabilities')), 500, 'internal', 'Unable to complete request');
+  const fail = () => { throw Error('Private failure'); };
+  const router = makeRouter({features: fail, summary: fail});
+  for (const path of ['capabilities', 'summary']) {
+    assertError(await router.handle(request(`/api/v1/${path}`)), 500, 'internal', 'Unable to complete request');
+  }
 });
 
 test('POST requires a valid token before host binding or body reading', async () => {

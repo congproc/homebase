@@ -69,6 +69,23 @@ test('OpenAPI paths and HTTP methods match the v1 router', async () => {
   assert.deepEqual(new Set(allOperations(doc).map(({method, path}) => `${method} ${path}`)), methods);
 });
 
+test('viewer summary wraps the Summary schema and permits a null disk', () => {
+  const operation = doc.paths['/api/v1/summary']?.get;
+  assert.ok(operation);
+  assert.equal(operation['x-homebase-role'], 'viewer');
+  const schema = resolvePointer(doc, operation.responses['200'].content['application/json'].schema.$ref);
+  assert.ok(schema.allOf.some(item => item.$ref === '#/components/schemas/Envelope'));
+  const dataRef = schema.allOf.find(item => item.properties?.data).properties.data.$ref;
+  assert.equal(dataRef, '#/components/schemas/Summary');
+  const summary = resolvePointer(doc, dataRef);
+  assert.deepEqual(summary.required, ['displayName', 'uptime', 'cpu', 'memory', 'disk']);
+  assert.deepEqual(summary.properties.disk.type, ['object', 'null']);
+  assert.equal(summary.properties.disk.properties.mount.const, '/');
+  for (const status of ['403', '500']) {
+    assert.deepEqual(operation.responses[status], doc.paths['/api/v1/identity'].get.responses[status]);
+  }
+});
+
 test('every operation declares a valid x-homebase-role and a unique operationId', () => {
   const seenIds = new Set();
   const ops = allOperations(doc);

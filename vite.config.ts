@@ -1,4 +1,9 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath, URL } from 'node:url';
-export default defineConfig({plugins:[react()],resolve:{alias:{'@':fileURLToPath(new URL('.',import.meta.url))}},server:{host:'127.0.0.1',port:5173,strictPort:true,proxy:{'/api':`http://127.0.0.1:${process.env.HOMEBASE_PORT||8787}`}}});
+export default defineConfig({
+  plugins: [react()],
+  resolve: {alias: {'@': fileURLToPath(new URL('.', import.meta.url))}},
+  build: {rollupOptions: {input: {main: 'index.html', fleet: 'fleet.html'}}},
+  server: {host: '127.0.0.1', port: 5173, strictPort: true, proxy: {'/api': `http://127.0.0.1:${process.env.HOMEBASE_PORT || 8787}`}},
+});
