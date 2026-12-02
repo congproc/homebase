@@ -60,8 +60,20 @@ RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 SOCK="$RUNTIME_DIR/homebase/serve.sock"
 [ -d "$RUNTIME_DIR" ] || SOCK="$HOME/.local/state/homebase/serve.sock"
 point_serve_at_socket() {
-  tailscale serve --bg --https=8443 "unix:$SOCK" >/dev/null 2>&1 \
-    || printf '  Could not run tailscale serve as %s. Run once:\n    sudo tailscale serve --bg --https=8443 %q\n' "$USER" "unix:$SOCK"
+  local stderr version
+  if stderr=$(tailscale serve --bg --https=8443 "unix:$SOCK" 2>&1 >/dev/null); then return; fi
+  {
+    printf '\n--- Homebase Tailscale Serve recovery ---\n'
+    if [ -n "$stderr" ]; then printf '%s\n' "$stderr"; fi
+    if grep -Eiq 'permission|operator|access denied|serve config denied|not permitted|not authorized|must be root|requires root' <<< "$stderr"; then
+      printf 'On the server run once:\n  sudo tailscale serve --bg --https=8443 %q\n' "unix:$SOCK"
+      printf 'Or grant your account operator access once, then re-run this installer with --tailscale:\n  sudo tailscale set --operator=%q\n' "$USER"
+    else
+      version=$(tailscale version 2>&1) || true
+      printf 'Your Tailscale (%s) cannot serve unix: targets; upgrade Tailscale, then re-run this installer with --tailscale\n' "${version//$'\n'/ }"
+    fi
+    printf '%s\n\n' '--- End Homebase Tailscale Serve recovery ---'
+  } >&2
 }
 
 if [ "$TAILSCALE" -eq 1 ]; then
@@ -70,7 +82,7 @@ if [ "$TAILSCALE" -eq 1 ]; then
     || die "--tailscale: could not read tailscale status (is it logged in?)."
   [ -n "$TS_LOGIN" ] || die "--tailscale: this device has no user login (tagged devices are not supported)."
   config_set tailscale "$("$NODE" -e 'const [host,login,socket]=process.argv.slice(1);console.log(JSON.stringify({origin:`https://${host}:8443`,login,socket}));' "$TS_HOST" "$TS_LOGIN" "$SOCK")"
-  say "Tailnet access: https://$TS_HOST:8443 (only $TS_LOGIN)"
+  say "Tailnet access: https://$TS_HOST:8443 (owner: $TS_LOGIN)"
   point_serve_at_socket
 elif IFS= read -r -d '' CONFIG_SOCK < <("$NODE" -e '
   const t = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).tailscale;

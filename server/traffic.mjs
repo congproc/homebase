@@ -83,6 +83,18 @@ export function describeAgent(ua = '') {
   return val;
 }
 
+export function serveRoutes(status) {
+  const routes = [];
+  for (const [host, cfg] of Object.entries(status.Web || {})) for (const [p, h] of Object.entries(cfg.Handlers || {})) {
+    const homebaseSocket = h.Proxy === `unix:${config.tailscale.socket}`;
+    const port = homebaseSocket ? null : Number((h.Proxy || '').match(/:(\d+)/)?.[1]) || null;
+    const site = homebaseSocket ? 'homebase' : SITES.find(s => s.port === port)?.id || (port === 8787 ? 'homebase' : null);
+    const proxy = homebaseSocket ? 'Homebase (private socket)' : h.Proxy || h.Path || h.Text || '';
+    routes.push({url: `https://${host.replace(/:443$/, '')}${p}`, proxy, port, public: !!status.AllowFunnel?.[host], site});
+  }
+  return routes;
+}
+
 let tsCache = {at: 0, value: null};
 export async function tailscaleState() {
   if (Date.now() - tsCache.at < 15000 && tsCache.value) return tsCache.value;
@@ -93,13 +105,7 @@ export async function tailscaleState() {
     const map = n => ({name: (n.DNSName || '').split('.')[0] || n.HostName, dns: (n.DNSName || '').replace(/\.$/, ''), os: n.OS, ips: n.TailscaleIPs || [], online: !!n.Online, active: !!n.Active, lastSeen: n.LastSeen && !n.LastSeen.startsWith('0001') ? n.LastSeen : null, rx: n.RxBytes || 0, tx: n.TxBytes || 0, connection: n.CurAddr ? 'direct' : n.Relay ? `relay (${n.Relay})` : null, self: false});
     devices = [{...map(s.Self), self: true, online: true}, ...Object.values(s.Peer || {}).filter(n => n.HostName !== 'funnel-ingress-node').map(map)].sort((a, b) => Number(b.self) - Number(a.self) || Number(b.online) - Number(a.online) || Date.parse(b.lastSeen || 0) - Date.parse(a.lastSeen || 0));
   } catch { error = 'Tailscale is not running or not installed'; }
-  try {
-    const v = JSON.parse(serve || '{}');
-    for (const [host, cfg] of Object.entries(v.Web || {})) for (const [p, h] of Object.entries(cfg.Handlers || {})) {
-      const port = Number((h.Proxy || '').match(/:(\d+)/)?.[1]) || null;
-      routes.push({url: 'https://' + host.replace(/:443$/, '') + (p === '/' ? '/' : p), proxy: h.Proxy || h.Path || h.Text || '', port, public: !!v.AllowFunnel?.[host], site: SITES.find(s => s.port === port)?.id || (port === 8787 ? 'homebase' : null)});
-    }
-  } catch {}
+  try { routes = serveRoutes(JSON.parse(serve || '{}')); } catch {}
   return (tsCache = {at: Date.now(), value: {devices, routes, error}}).value;
 }
 

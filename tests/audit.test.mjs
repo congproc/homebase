@@ -80,20 +80,23 @@ test('concurrent records land intact and in queue order', async t => {
   assert.deepEqual((await lines(file)).map(row => row.target), ids);
 });
 
-test('an unknown-denial flood is capped and summarized before the next authenticated record', async t => {
+test('an unknown-denial flood with attempted logins is capped and summarized before the next authenticated record', async t => {
   const file = await fixture(t);
   const audit = createAudit({file, hostId, now: () => at});
+  const attemptedLogin = `${'x'.repeat(250)}@example.com`;
+  const denial = {...unknownDenial, attemptedLogin};
   for (let i = 0; i < 20; i++) {
-    audit.record(unknownDenial);
+    audit.record(denial);
     audit.record({...entry, payload: {id: `post-${i}`}});
   }
-  for (let i = 20; i < 100; i++) audit.record(unknownDenial);
+  for (let i = 20; i < 100; i++) audit.record(denial);
   await audit.record({...entry, outcome: 'denied', payload: {id: 'authz-denial'}});
   await audit.record({...unknownDenial, role: 'viewer', payload: {id: 'viewer-denial'}});
 
   const records = await lines(file);
   const unknown = records.filter(row => row.actor === 'unknown' && row.role === null);
   assert.equal(unknown.length, 21);
+  assert.ok(unknown.slice(0, 20).every(row => row.attemptedLogin === attemptedLogin.slice(0, 254)));
   assert.ok(unknown.slice(0, 20).every(row => row.path === unknownDenial.path && row.suppressed === undefined));
   const summary = unknown.at(-1);
   assert.equal(summary.at, at);
@@ -101,6 +104,7 @@ test('an unknown-denial flood is capped and summarized before the next authentic
   assert.equal(summary.outcome, 'denied');
   assert.equal(summary.path, null);
   assert.equal(summary.suppressed, 80);
+  assert.equal(summary.attemptedLogin, undefined);
   assert.equal(records.at(-3), summary);
   assert.equal(records.at(-1).target, 'viewer-denial');
   assert.deepEqual(records.filter(row => row.actor === entry.actor).map(row => [row.target, row.outcome]), [

@@ -52,7 +52,7 @@ export function createAudit({file = join(homedir(), '.local/state/homebase/audit
   }
 
   return {
-    record({actor, role, transport, method, path, payload, outcome, error}) {
+    record({actor, role, attemptedLogin, transport, method, path, payload, outcome, error}) {
       const at = now();
       if (actor === 'unknown' && role == null && outcome === 'denied') {
         lastRefill ??= at;
@@ -79,8 +79,10 @@ export function createAudit({file = join(homedir(), '.local/state/homebase/audit
       const target = short(payload?.id) ?? short(payload?.mount) ?? short(payload?.tool) ?? short(payload?.kind);
       const mode = short(payload?.mode);
       const message = safeError(error, payload);
+      const login = short(attemptedLogin, 254);
       enqueue({at, hostId, actor, role, transport, method, path: short(path, 256), action, target,
-        ...(mode !== null ? {mode} : {}), outcome, ...(message !== null ? {error: message} : {}),
+        ...(login ? {attemptedLogin: login} : {}), ...(mode !== null ? {mode} : {}),
+        outcome, ...(message !== null ? {error: message} : {}),
       });
       return pending;
     },

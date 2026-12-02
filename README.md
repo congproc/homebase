@@ -2,7 +2,7 @@
 
 A private dashboard and control panel for one Linux home server: CPU, memory, drives (health, temperature, throughput, filesystems) and network, Docker containers, tmux sessions, Claude Code / Codex / Ollama, systemd services, visitor traffic for your own sites, wall power and electricity cost from a Tapo smart plug, and a smart nightly sleep schedule with RTC wake. Pages for things a machine doesn't have (no Docker, no GPU, no plug…) hide themselves.
 
-It runs as an unprivileged **user** service, listens only on `127.0.0.1`, and has no npm runtime dependencies — a release needs nothing but Node.js on the target machine.
+It runs as an unprivileged **user** service with a loopback TCP listener and an optional private Unix socket for Tailscale Serve. A release needs only Node.js and has no npm runtime dependencies.
 
 ## Install on a machine
 
@@ -36,7 +36,7 @@ tar xzf homebase-1.7.0.tar.gz && cd homebase-1.7.0
 
 No Node.js 22.13+? The quickest way is [nvm](https://github.com/nvm-sh/nvm): `nvm install 24`. If the service can't find it, run `HOMEBASE_NODE=$(which node) ./install.sh --linger`.
 
-Homebase listens only on `127.0.0.1`. From another computer use an SSH tunnel (`ssh -L 8787:127.0.0.1:8787 you@server`) or `--tailscale` below.
+Homebase listens on `127.0.0.1` for local TCP access. From another computer use an SSH tunnel (`ssh -L 8787:127.0.0.1:8787 you@server`) or `--tailscale` below.
 
 Open http://127.0.0.1:8787. Useful options (`./install.sh --help`):
 
@@ -45,12 +45,26 @@ Open http://127.0.0.1:8787. Useful options (`./install.sh --help`):
 | `--port N` | listen on another loopback port |
 | `--in-place` | run from the current directory instead of copying (used for a development checkout) |
 | `--linger` | keep running while you are logged out / start at boot (`loginctl enable-linger`) |
-| `--tailscale` | record this device's tailnet origin and login, and publish with `tailscale serve --https=8443` (tailnet-only, never Funnel) |
+| `--tailscale` | record this device's tailnet origin and login, and publish the private socket with `tailscale serve --https=8443` (tailnet-only, never Funnel) |
 | `--with-power` | afterwards, install the root integration below (asks for your sudo password) |
 
 Re-running `install.sh` upgrades in place and keeps your settings. Remove with `./uninstall.sh` (add `--purge` to delete settings and alert history).
 
 **Small machines (2–8 GB RAM).** The installer starts Node with a 1 MB young generation and a heap ceiling of 128 MB (≤ 4 GB RAM) or 256 MB, so Homebase stays around 40–100 MB. With no dashboard open it only runs the alert check, the energy log and (if enabled) the power-profile controller — well under 1 % of one core. Missing tools (Docker, tmux, the NVIDIA driver) are never spawned.
+
+### Upgrading to 2.0
+
+Homebase 2.0 moves Tailscale Serve from `http://127.0.0.1:PORT` to a private Unix socket. The installer attempts to migrate the old target during an update. Serve needs a Tailscale release with `unix:` target support. Version 1.104 is verified to work, and 1.80.3 lacks support. Upgrade Tailscale if needed, then re-run `./install.sh --tailscale`.
+
+If a tailnet request gets `403` after an update, check `~/.local/state/homebase/update.log` for the recovery command. On the server, run once for the default runtime socket:
+
+```sh
+sudo tailscale serve --bg --https=8443 "unix:${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/homebase/serve.sock"
+```
+
+Use the actual `tailscale.socket` path if configured, or `$HOME/.local/state/homebase/serve.sock` if the runtime directory is unavailable. To let your account manage Serve, run `sudo tailscale set --operator="$USER"` once and re-run `./install.sh --tailscale` as that user.
+
+To roll back, re-run the Homebase **1.17** installer with `--tailscale` to point Serve back to `http://127.0.0.1:PORT` using the configured port.
 
 ### Optional root integration (sleep schedule, system services, SMART, desktop on/off, power profiles, restart/power off, disk cleanups)
 
@@ -82,6 +96,7 @@ Machine-specific settings live in `~/.config/homebase/config.json` (or `$HOMEBAS
 ```jsonc
 {
   "port": 8787,
+  "displayName": "Home server",                  // defaults to the hostname, up to 64 characters
   "services": {                                   // labels and health probes; order = display order
     "user:finance.service": {"name": "Finance", "description": "Personal finance tracker", "port": 8000,
                              "remoteUrl": "https://{hostname}"},   // link shown when opened over the tailnet
@@ -89,7 +104,8 @@ Machine-specific settings live in `~/.config/homebase/config.json` (or `$HOMEBAS
   },
   "hiddenUnits": ["cloud-init"],                  // unit-name prefixes to leave out of Hosted services
   "updates": {"check": true},                     // look for new releases on GitHub (Host → Homebase)
-  "tailscale": {"origin": "https://host.tailnet.ts.net:8443", "login": "you@example.com"},
+  "tailscale": {"origin": "https://host.tailnet.ts.net:8443", "login": "you@example.com", "socket": null},
+  "access": {"roles": {"viewer@example.com": "viewer", "operator@example.com": "operator"}},
   "traffic": {
     "logDir": "~/.local/state/homebase-sites",    // where your sites write <prefix>-YYYY-MM-DD.jsonl
     "controlFile": "~/.config/homebase/access-control.json",
@@ -111,18 +127,27 @@ Optional sections (leave them out if they don't apply):
 }
 ```
 
-Restart after editing: `systemctl --user restart homebase`. `HOMEBASE_PORT`, `HOMEBASE_TAILSCALE_ORIGIN` and `HOMEBASE_TAILSCALE_LOGIN` environment variables override the file.
+`tailscale.socket` defaults to `$XDG_RUNTIME_DIR/homebase/serve.sock` (using `/run/user/<uid>` when `XDG_RUNTIME_DIR` is unset), with `~/.local/state/homebase/serve.sock` as the fallback. A custom path must be absolute and at most 100 bytes.
+
+After editing, restart with `systemctl --user restart homebase`. The `HOMEBASE_PORT`, `HOMEBASE_TAILSCALE_ORIGIN`, `HOMEBASE_TAILSCALE_LOGIN`, and `HOMEBASE_SERVE_SOCKET` environment variables override the file.
 
 Traffic is opt-in: each site writes one JSON object per request (`t` ISO time, `ip`, `ua`, `m`, `p`, `s` status, `b` bytes, `src` `local|tailnet|funnel`, optional 12-hex `sid` session hash — never cookies or passwords) and re-reads the control file for sign-outs and IP blocks.
 
 ## Access and security model
 
-- **Loopback only.** The server binds `127.0.0.1`. Every request's TCP peer is resolved to its owning Unix account (`/proc/net/tcp`); only the account running Homebase is accepted. Other local accounts and host-network containers get `403` even with a forged `Host`.
-- **Tailnet access** (optional) is accepted only from `tailscaled` on the configured `*.ts.net` origin, and only when Tailscale Serve's `Tailscale-User-Login` header names the configured login. A loopback `Host` sent through Serve is refused.
-- **Mutations** additionally require a per-process token, a JSON body, and a same-origin `Origin` when present. All commands are allowlisted and run with argument arrays — there is no shell endpoint. Docker, tmux, agent and service actions are bound to the current inventory.
+- **Local access.** TCP binds to `127.0.0.1` and resolves each peer's Unix UID via `/proc/net/tcp*`. Only the non-root service account gets owner access. TCP rejects Tailscale identity headers.
+- **Tailnet access** uses a private `0600` socket in a `0700` directory. Homebase checks the `X-Forwarded-Host` that Serve sets against the configured `*.ts.net` host and port. `tailscale.login` has the `owner` role. Add Tailscale logins to `access.roles` to grant `viewer` (read-only), `operator` (routine controls), or `owner` (including destructive actions). Unlisted logins are denied.
+- **Mutations** require a per-process token, a JSON body, and a matching `Origin` when present. The v1 API also requires the target `hostId` on POSTs. Commands are allowlisted and run with argument arrays. Docker, tmux, agent and service actions are bound to the current inventory.
+- **Audit log.** Homebase records POST outcomes and access or role denials in `~/.local/state/homebase/audit.jsonl` (`0600`). It rotates at 1 MiB (1,048,576 bytes) and keeps one archive, `audit.jsonl.1`. Unauthenticated denials are rate-limited and summarized.
 - **Deleting files** (Storage → Disk usage) runs as the dashboard account, never as root. Each delete is checked again on the server right before acting and refused for filesystem roots, your home folder, mountpoints (or folders with something mounted inside), Homebase's own files, protected categories (keys, databases, the OS, installed software), package-owned paths, paths through a symlink, files open in your programs, and anything that changed since you confirmed. Items go to the desktop trash by default; permanent deletes, emptying from the trash and anything over 1 GB / 1,000 files (counted over the whole batch when several are selected) need the account password (same lockout as restart/power off). In a batch each item is checked and reported on its own; any that can't be deleted are left alone.
 - **Browser hardening:** strict `Content-Security-Policy` (`frame-ancestors 'none'`), `X-Frame-Options: DENY`, `no-referrer`, COOP/CORP same-origin.
 - Do not expose Homebase through a public reverse proxy or Tailscale Funnel. Without Tailscale, use an SSH tunnel: `ssh -L 8787:127.0.0.1:8787 you@server`.
+
+Legacy API compatibility in 2.0
+
+- An unknown `action` on `POST /api/update` or `POST /api/storage` returns `403` with `Not allowed`. These actions previously returned `400`.
+- `/api` with no trailing path returns a JSON `404` after transport access checks.
+- Legacy POSTs require the `application/json` media type, with optional parameters. The 32 KiB body limit is counted in bytes.
 
 
 ## Features

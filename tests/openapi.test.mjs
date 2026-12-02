@@ -166,6 +166,8 @@ test('core schemas cover envelope, error codes, identity, capabilities, and stat
 
   assert.deepEqual(schemas.Envelope?.required, ['protocol', 'hostId', 'agentVersion', 'generatedAt', 'data']);
   assert.deepEqual(schemas.ErrorEnvelope?.required, ['protocol', 'hostId', 'error']);
+  assert.deepEqual(schemas.ErrorEnvelope?.properties.hostId.type, ['string', 'null']);
+  assert.equal(schemas.ErrorEnvelope?.properties.hostId.format, 'uuid');
 
   // Identity is unenveloped.
   const identitySchemaRef = doc.paths['/api/v1/identity']?.get?.responses?.['200']?.content?.['application/json']?.schema?.$ref;

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {mkdtemp, writeFile, appendFile, rename, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {readLog} from '../server/traffic.mjs';
+import {config} from '../server/config.mjs';
+import {readLog, serveRoutes} from '../server/traffic.mjs';
 
 async function fixture(t) {
   const dir = await mkdtemp(path.join(tmpdir(), 'homebase-traffic-'));
@@ -11,6 +12,17 @@ async function fixture(t) {
   return path.join(dir, 'access.jsonl');
 }
 const tstamp = '2026-11-15T00:00:00Z';
+
+test('Serve labels the configured Homebase socket without returning its path', () => {
+  const host = 'home.example.ts.net:8443';
+  const routes = serveRoutes({Web: {[host]: {Handlers: {
+    '/': {Proxy: `unix:${config.tailscale.socket}`},
+    '/legacy': {Proxy: 'http://127.0.0.1:8787'},
+  }}}});
+  assert.deepEqual(routes[0], {url: `https://${host}/`, proxy: 'Homebase (private socket)', port: null, public: false, site: 'homebase'});
+  assert.equal(routes[1].site, 'homebase');
+  assert.equal(routes[1].proxy, 'http://127.0.0.1:8787');
+});
 
 test('log reads preserve records across chunks and ignore invalid lines', async t => {
   const file = await fixture(t);

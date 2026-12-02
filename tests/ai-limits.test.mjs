@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdir, mkdtemp, readFile, writeFile} from 'node:fs/promises';
+import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {
@@ -400,8 +400,9 @@ test('createAiLimits caches results, persists state without secrets, and reports
   assert.equal(calls, 2);
 });
 
-test('a hung provider times out while the other providers collect successfully', async t => {
+test('a hung provider falls back to persisted last-good while the other providers collect successfully', async t => {
   const home = await mkdtemp(join(tmpdir(), 'hb-ai-timeout-'));
+  t.after(() => rm(home, {recursive: true, force: true}));
   const stateFile = join(home, 'state.json');
   const tokens = {codex: 'fake-codex-token', claude: 'fake-claude-token', antigravity: 'fake-antigravity-token'};
   for (const [dir, file, auth] of [
@@ -419,8 +420,8 @@ test('a hung provider times out while the other providers collect successfully',
   const hung = Promise.withResolvers();
   let clockNow = NOW;
   const apiResponse = body => ({ok: true, status: 200, json: async () => body});
-  const tracker = createAiLimits({
-    home, stateFile, cacheMs: 0, now: () => clockNow, random: () => 1,
+  const options = {
+    home, stateFile, cacheMs: 31 * 60000, now: () => clockNow, random: () => 1,
     fetchImpl: async url => {
       if (url.includes('anthropic.com')) {
         if (clockNow === NOW) return apiResponse({five_hour: {utilization: 50}});
@@ -441,8 +442,8 @@ test('a hung provider times out while the other providers collect successfully',
       }
       return {ok: false, status: 404};
     },
-  });
-  const first = await tracker.get();
+  };
+  const first = await createAiLimits(options).get();
   assert.ok(first.agents.every(a => a.available));
 
   const timeout = AbortSignal.timeout;
@@ -454,30 +455,57 @@ test('a hung provider times out while the other providers collect successfully',
     return controller.signal;
   });
   clockNow += 1000;
+  const tracker = createAiLimits(options);
   const refresh = tracker.get();
   await Promise.all([claudeStarted.promise, codexRead.promise, antigravityRead.promise]);
 
   // Claude is first in the tracker order and receives the first integration signal.
   const [claudeTimeout] = integrationTimeouts;
-  if (claudeTimeout) claudeTimeout.abort(new DOMException('Timed out', 'TimeoutError'));
-  else hung.resolve({ok: false, status: 503});
+  assert.ok(claudeTimeout);
+  claudeTimeout.abort(new DOMException('Timed out', 'TimeoutError'));
   const {agents} = await refresh;
   const [claude, codex, antigravity] = agents;
-  assert.equal(claude.available, false);
-  assert.deepEqual(claude.windows, []);
+  assert.equal(claude.available, true);
+  assert.equal(claude.source, 'cache');
+  assert.equal(claude.stale, true);
+  assert.equal(claude.windows[0].usedPercent, 50);
   assert.equal(claude.note, 'timeout');
   assert.deepEqual(claude.health, {
-    state: 'unavailable', source: 'none', asOf: null, failures: 1,
+    state: 'degraded', source: 'cache', asOf: NOW, failures: 1,
     reason: 'timeout', nextAttemptAt: clockNow + 600000,
   });
   assert.deepEqual([codex, antigravity].map(a => [a.agent, a.health.state, a.health.source, a.windows[0].usedPercent]), [
     ['codex', 'healthy', 'live', 20],
     ['antigravity', 'healthy', 'live', 35],
   ]);
+  clockNow = NOW + 30 * 60000;
+  assert.equal((await tracker.get()).agents[0].health.state, 'degraded');
+  clockNow++;
+  assert.equal((await tracker.get()).agents[0].health.state, 'stale');
 
   const savedText = await readFile(stateFile, 'utf8');
   for (const token of Object.values(tokens)) assert.equal(savedText.includes(token), false);
   assert.equal(JSON.parse(savedText).lastGood.claude.windows[0].usedPercent, 50);
+});
+
+test('corrupt persisted last-good for one provider cannot break the other providers', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'hb-ai-corrupt-'));
+  t.after(() => rm(home, {recursive: true, force: true}));
+  const stateFile = join(home, 'state.json');
+  await mkdir(join(home, '.codex'));
+  await writeFile(join(home, '.codex', 'auth.json'), JSON.stringify({tokens: {access_token: 'fake-codex-token'}}));
+  await writeFile(stateFile, JSON.stringify({lastGood: {claude: {agent: 'claude', asOf: NOW, windows: [null]}}}));
+  const tracker = createAiLimits({
+    home, stateFile, installedAgents: async () => ['claude', 'codex'], cacheMs: 0, now: () => NOW,
+    fetchImpl: async () => ({ok: true, json: async () => ({rate_limit: {primary_window: {used_percent: 20}}})}),
+  });
+  await tracker.get(); // Start a backoff for Claude.
+  const {agents: [claude, codex]} = await tracker.get();
+  assert.equal(claude.available, false);
+  assert.equal(claude.note, 'Unexpected data');
+  assert.equal(claude.health.state, 'unavailable');
+  assert.equal(codex.available, true);
+  assert.equal(codex.windows[0].usedPercent, 20);
 });
 
 test('provider backoff uses persisted readings and health ages from degraded to stale', async () => {

@@ -338,6 +338,7 @@ export function createAiLimits({home = os.homedir(), config = {}, fetchImpl = fe
       maxBackoffMs: HOUR,
       failureThreshold: 3,
       staleAfterMs: STALE_AFTER_MS,
+      validate: r => !!r && typeof r === 'object' && Array.isArray(r.windows),
       softFailure: r => r?._backoff ? (r.note || 'backoff') : null,
       now,
       random,
@@ -345,36 +346,44 @@ export function createAiLimits({home = os.homedir(), config = {}, fetchImpl = fe
 
     return async function readOne(t, force, st) {
       collected = false;
-      const {value, health: {failures, reason, nextAttemptAt}} = await integration.run({force});
-      let reading;
-      if (!collected) {
-        const note = 'Waiting briefly after a recent API error';
-        reading = hydrateCached(st.lastGood[agent], t, warnAt, note) || emptyResult(agent, null, note);
-      } else if (!value || (failures > 0 && !value._backoff)) {
-        // On hard failure the primitive can return its previous value.
-        reading = emptyResult(agent, null, reason);
-      } else {
-        reading = value;
-      }
+      const {value, health: integrationHealth} = await integration.run({force});
+      const {failures, nextAttemptAt} = integrationHealth;
+      let {reason} = integrationHealth;
+      let result;
+      try {
+        let reading = value;
+        if (!collected) {
+          const note = 'Waiting briefly after a recent API error';
+          reading = hydrateCached(st.lastGood[agent], t, warnAt, note) || emptyResult(agent, null, note);
+        } else if (!value || (failures > 0 && !value._backoff)) {
+          // On hard failure the primitive can return its previous value.
+          reading = hydrateCached(st.lastGood[agent], t, warnAt, reason) || emptyResult(agent, null, reason);
+        }
 
-      const {_backoff, ...result} = reading;
+        const {_backoff, ...data} = reading;
+        result = data;
+        if (collected) {
+          const history = {};
+          const windows = data.windows.map(w => {
+            const k = `${agent}:${w.id}`;
+            if (data.available && !data.stale) st.history[k] = appendSample(st.history[k], {at: data.asOf ?? t, usedPercent: w.usedPercent, resetsAt: w.resetsAt}, t);
+            const pts = (st.history[k] || []).filter(p => t - p.at <= KEEP_MS);
+            history[w.id] = pts;
+            return {...w, forecast: computeBurnRate(pts, w, t)};
+          });
+          if (data.available && data.source !== 'cache') {
+            st.lastGood[agent] = {agent: data.agent, plan: data.plan, asOf: data.asOf, extra: data.extra, ...(data.resetCredits ? {resetCredits: data.resetCredits} : {}), windows: data.windows.map(({forecast: _f, ...w}) => w)};
+          }
+          result = {...data, windows, history};
+        }
+      } catch {
+        reason = 'Unexpected data';
+        result = emptyResult(agent, null, reason);
+      }
       const asOf = result.asOf ?? null;
       const source = !result.available ? 'none' : result.source === 'cache' ? 'cache' : 'live';
       const health = {state: resultHealthState(result, t), source, asOf, failures, reason, nextAttemptAt};
-      if (!collected) return {...result, health};
-
-      if (result.available && result.source !== 'cache') {
-        st.lastGood[agent] = {agent: result.agent, plan: result.plan, asOf: result.asOf, extra: result.extra, ...(result.resetCredits ? {resetCredits: result.resetCredits} : {}), windows: result.windows.map(({forecast: _f, ...w}) => w)};
-      }
-      const history = {};
-      const windows = result.windows.map(w => {
-        const k = `${agent}:${w.id}`;
-        if (result.available && !result.stale) st.history[k] = appendSample(st.history[k], {at: asOf ?? t, usedPercent: w.usedPercent, resetsAt: w.resetsAt}, t);
-        const pts = (st.history[k] || []).filter(p => t - p.at <= KEEP_MS);
-        history[w.id] = pts;
-        return {...w, forecast: computeBurnRate(pts, w, t)};
-      });
-      return {...result, windows, history, health};
+      return {...result, health};
     };
   }
   async function refreshAll(force = false) {

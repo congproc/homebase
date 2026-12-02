@@ -5,6 +5,7 @@ import {chmod, lstat, mkdtemp, rename, rm, symlink, writeFile} from 'node:fs/pro
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {requestAccess, peerUid} from '../server/access.mjs';
+import {config} from '../server/config.mjs';
 
 const origin = 'https://server.example.ts.net:8443', owner = 'owner@example.com', SELF = 1000;
 const remoteHost = 'server.example.ts.net:8443';
@@ -14,9 +15,10 @@ const tailnet = {host: 'localhost', 'x-forwarded-host': remoteHost, origin, 'tai
 const tcpTailnet = {host: remoteHost, origin, 'tailscale-user-login': owner};
 const localActor = {allowed: true, actor: {kind: 'local', login: null, transport: 'tcp'}};
 const tailnetActor = {allowed: true, actor: {kind: 'tailnet', login: owner, transport: 'serve'}};
-const migrationError = {allowed: false, error: 'Remote access now uses a private socket — re-run the installer with --tailscale'};
+const migrationError = {allowed: false, error: `Remote access now uses a private socket. On the server run once: sudo tailscale serve --bg --https=8443 unix:${config.tailscale.socket}`};
 const forgedError = {allowed: false, error: 'Forged identity header'};
 const hostError = {allowed: false, error: 'Unrecognized dashboard host'};
+const serveHostError = {...hostError, attemptedLogin: owner};
 
 test('the owner account can use the dashboard on loopback', () => {
   assert.deepEqual(check(local), localActor);
@@ -30,6 +32,10 @@ test('a peer whose account cannot be determined is refused', () => {
   for (const uid of [null, undefined, -1]) assert.equal(check(local, {uid}).allowed, false);
 });
 test('root cannot forge the owner identity on the loopback TCP listener', () => assert.deepEqual(check(tcpTailnet, {uid: 0}), migrationError));
+test('the legacy Serve target denial includes the configured Unix socket in the recovery command', () => {
+  assert.deepEqual(check(tcpTailnet, {socketPath: '/custom/serve.sock'}), {allowed: false,
+    error: 'Remote access now uses a private socket. On the server run once: sudo tailscale serve --bg --https=8443 unix:/custom/serve.sock'});
+});
 test('the owner account cannot supply any Tailscale header over TCP', () => {
   for (const header of ['tailscale-user-login', 'tailscale-user-name', 'Tailscale-Other']) {
     assert.deepEqual(check({...local, [header]: ''}), forgedError);
@@ -48,15 +54,20 @@ test('Serve also accepts a preserved remote Host with the matching X-Forwarded-H
   assert.deepEqual(check({...tailnet, host: remoteHost}, {transport: 'serve'}), tailnetActor);
 });
 test('Serve rejects a missing X-Forwarded-Host even when Host is the remote host', () => {
-  assert.deepEqual(check(tcpTailnet, {transport: 'serve'}), hostError);
+  assert.deepEqual(check(tcpTailnet, {transport: 'serve'}), serveHostError);
 });
 test('Serve rejects an unexpected X-Forwarded-Host even when Host is the remote host', () => {
   for (const forwardedHost of ['evil.example', 'server.example.ts.net:443', `${remoteHost}, evil.example`]) {
-    assert.deepEqual(check({...tailnet, host: remoteHost, 'x-forwarded-host': forwardedHost}, {transport: 'serve'}), hostError, forwardedHost);
+    assert.deepEqual(check({...tailnet, host: remoteHost, 'x-forwarded-host': forwardedHost}, {transport: 'serve'}), serveHostError, forwardedHost);
   }
 });
 test('unidentified or other tailnet users are rejected', () => {
-  for (const login of [undefined, 'other@example.com']) assert.equal(check({...tailnet, 'tailscale-user-login': login}, {transport: 'serve'}).allowed, false);
+  const denied = {allowed: false, error: 'Access requires your authorized Tailscale account'};
+  for (const login of [undefined, '', ['other@example.com']]) {
+    assert.deepEqual(check({...tailnet, 'tailscale-user-login': login}, {transport: 'serve'}), denied);
+  }
+  const login = 'other@example.com';
+  assert.deepEqual(check({...tailnet, 'tailscale-user-login': login}, {transport: 'serve'}), {...denied, attemptedLogin: login});
 });
 test('a Serve-proxied request carrying a loopback Host cannot skip the identity check', () => {
   assert.equal(check(local, {transport: 'serve'}).allowed, false);
@@ -66,14 +77,14 @@ test('a Serve-proxied request carrying a loopback Host cannot skip the identity 
 test('another local account cannot claim the tailnet host and forge the identity header', () => assert.deepEqual(check(tcpTailnet, {uid: 113}), migrationError));
 test('wrong host and mismatched ports are rejected', () => {
   for (const host of ['evil.example', 'server.example.ts.net', 'server.example.ts.net:443']) {
-    assert.deepEqual(check({...tailnet, host}, {transport: 'serve'}), hostError);
+    assert.deepEqual(check({...tailnet, host}, {transport: 'serve'}), serveHostError);
     assert.deepEqual(check({host}), hostError);
   }
   assert.deepEqual(check({host: 'localhost'}), hostError);
 });
 test('cross-origin requests are rejected on each transport', () => {
   for (const badOrigin of ['https://evil.example', 'http://127.0.0.1:8787', '']) {
-    assert.deepEqual(check({...tailnet, origin: badOrigin}, {transport: 'serve'}), {allowed: false, error: 'Origin denied'});
+    assert.deepEqual(check({...tailnet, origin: badOrigin}, {transport: 'serve'}), {allowed: false, error: 'Origin denied', attemptedLogin: owner});
   }
   for (const badOrigin of [origin, '']) assert.deepEqual(check({...local, origin: badOrigin}), {allowed: false, error: 'Origin denied'});
 });

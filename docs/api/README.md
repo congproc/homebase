@@ -70,6 +70,8 @@ Every `/api/v1/*` endpoint except `GET /api/v1/identity` returns a JSON envelope
 }
 ```
 
+`hostId` is `null` when the host identity is unavailable.
+
 ## Error Codes
 
 `error.code` is drawn from a fixed, machine-readable enum:
@@ -78,18 +80,20 @@ Every `/api/v1/*` endpoint except `GET /api/v1/identity` returns a JSON envelope
 | --- | --- | --- |
 | `unauthorized` | — | Reserved; not emitted by the v1 agent today. Access denials (identity, host, origin, role) return `403 forbidden`. |
 | `forbidden` | `403` | Request denied by host/origin/user access control, invalid `X-Server-Token`, or insufficient role. |
-| `not_found` | `404` | Endpoint or target resource does not exist. |
+| `not_found` | `404` | Unknown endpoint or method (route not in this contract). A missing resource on a known endpoint returns `400 bad_request`. |
 | `bad_request` | `400` | Malformed JSON, missing/invalid parameters, unsupported action, or rejected operation. |
 | `wrong_host` | `409` | `X-Homebase-Host` header does not match this agent's `hostId`. |
 | `too_large` | `413` | Request body exceeds the `32768`-byte (`32 KiB`) limit. |
 | `unsupported_media_type` | `415` | `POST` request is missing `Content-Type: application/json`. |
 | `internal` | `500` | Unexpected internal agent error. |
 
+After transport access is verified, the router returns `404 not_found` for unknown routes or methods before checking POST headers or role authorization. Unauthenticated denials in the audit log are rate-limited to a burst of 20 and a refill of 20 per minute. Suppressed denials are counted in a summary record.
+
 ## Host Binding & POST Security
 
 Every `POST /api/v1/*` request must satisfy all of the following:
 
-1. **`X-Server-Token` header (required):** Must match the per-process random hex token returned in `GET /api/v1/status` (`data.token`) — the only way to obtain it; it changes when the agent restarts. A missing or mismatched token fails with `403 forbidden`.
+1. **`X-Server-Token` header (required):** Must match the per-process random hex token returned in `GET /api/v1/status` (`data.token`; the legacy `/api/status` returns the same token) — it changes when the agent restarts. A missing or mismatched token fails with `403 forbidden`.
 2. **`X-Homebase-Host` header (required):** Must exactly equal the target agent's `hostId` UUID (obtained from `GET /api/v1/identity`). If it does not match, the agent refuses the mutation with **`409 Conflict`** and `error.code = "wrong_host"`. This prevents cross-host misdirection when managing multiple Homebase agents.
 3. **`Content-Type: application/json` (required):** Requests without an `application/json` media type fail with **`415 unsupported_media_type`**.
 4. **Body size limit:** Request bodies must be at most **`32768` bytes**; larger bodies fail with **`413 too_large`**.

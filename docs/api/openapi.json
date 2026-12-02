@@ -1428,9 +1428,12 @@
             "description": "Homebase agent API protocol version."
           },
           "hostId": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid",
-            "description": "Persistent UUIDv4 identifier of the responding host."
+            "description": "Persistent UUIDv4 identifier of the responding host, or null when host identity is unavailable."
           },
           "error": {
             "type": "object",

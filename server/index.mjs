@@ -304,7 +304,7 @@ async function handle(req, res, transport) {
   const pathname = url?.pathname ?? '';
   const isV1 = pathname.startsWith('/api/v1/');
   const {method} = req;
-  let actor, payload, auditError;
+  let actor, attemptedLogin, payload, auditError;
   const reply = (status, data) => {
     if (status >= 400) auditError = isV1 ? data.error.message : data.error;
     return send(res, status, data, req);
@@ -316,7 +316,10 @@ async function handle(req, res, transport) {
   };
   try {
     const access = requestAccess(req.headers, {transport, uid: transport === 'tcp' ? await socketUid(req.socket) : undefined});
-    if (!access.allowed) return reply(403, isV1 ? errorEnvelope(v1Host, 'forbidden', access.error) : {error: access.error});
+    if (!access.allowed) {
+      attemptedLogin = access.attemptedLogin;
+      return reply(403, isV1 ? errorEnvelope(v1Host, 'forbidden', access.error) : {error: access.error});
+    }
     actor = access.actor;
     if (pathname === '/api' || pathname.startsWith('/api/')) {
       await markViewed();
@@ -353,7 +356,7 @@ async function handle(req, res, transport) {
     if (method === 'POST' || status === 403) {
       audit.record({
         actor: actor ? actor.login ?? 'local' : 'unknown', role: actor?.role ?? null,
-        transport, method, path: pathname, payload,
+        attemptedLogin, transport, method, path: pathname, payload,
         outcome: status === 403 ? 'denied' : status >= 400 ? 'error' : 'ok',
         error: auditError ?? (status === 403 ? 'Forbidden' : undefined),
       });
