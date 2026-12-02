@@ -253,7 +253,7 @@ function Home() {
         <div><SidebarTrigger /><span className="topbar-logo brand-symbol" aria-hidden="true"><LogoMark level={h.level} size={15} /></span>
           <span className="breadcrumb"><span className="hide-sm">{d?.hostname || 'Workspace'}</span><ChevronRight size={13} className="hide-sm" /><strong>{page}</strong></span></div>
         <div className="topbar-right">
-          <a className="button small" href="/fleet">Fleet</a>
+          <a className="button small" href="/fleet" title="All your machines">Fleet</a>
           {d?.updateAvailable && <button className="button small primary topbar-update" onClick={() => { setPage('Host'); setUpdateReq(n => n + 1); }} title="A newer Homebase is available"><Download size={13} /><span className="hide-sm">Update</span></button>}
           <button className="topbar-search" onClick={() => setPalette(true)} aria-label="Open command palette"><Search size={14} /><span>Search</span><kbd>Ctrl K</kbd></button>
           <ConnectionBadge d={d} error={error} />

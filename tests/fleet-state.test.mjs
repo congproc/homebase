@@ -45,7 +45,7 @@ test('fleet constants match the polling and storage contract', () => {
   assert.equal(POLL_MS, 10000);
   assert.equal(TIMEOUT_MS, 5000);
   assert.equal(STALE_MS, 60000);
-  assert.equal(CANT_REACH_HINT, "Check it's online, running Homebase 2.0, and allows this page (access.allowedOrigins).");
+  assert.equal(CANT_REACH_HINT, "Check it’s on, running Homebase 2.1 or later, and lists this page in access.allowedOrigins.");
 });
 
 test('normalizeAddress accepts bare hostnames and HTTPS origins', () => {
