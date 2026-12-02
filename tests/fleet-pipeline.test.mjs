@@ -107,6 +107,7 @@ test('Fleet Glance Serve pipeline enforces access, CORS, audit and CSP', {timeou
 
   for (const [method, path, origin] of [
     ['GET', summaryPath, 'https://other.tail7113f8.ts.net:8443'],
+    ['GET', '/api/v1/discovery', peerOrigin],
     ['GET', '/api/v1/status', peerOrigin],
     ['POST', '/api/v1/action', peerOrigin],
   ]) {
@@ -115,6 +116,12 @@ test('Fleet Glance Serve pipeline enforces access, CORS, audit and CSP', {timeou
     assert.equal(response.headers['access-control-allow-origin'], undefined, `${method} ${path}`);
     assert.equal(JSON.parse(response.body).error.message, 'Origin denied', `${method} ${path}`);
   }
+
+  const sameOriginDiscovery = await request(socketPath, '/api/v1/discovery');
+  assert.equal(sameOriginDiscovery.status, 200);
+  const discoveryBody = JSON.parse(sameOriginDiscovery.body);
+  assert.equal(discoveryBody.data.enabled, true);
+  assert.ok(Array.isArray(discoveryBody.data.candidates));
 
   const preflight = {method: 'OPTIONS', origin: peerOrigin};
   const allowed = await request(socketPath, summaryPath, preflight);

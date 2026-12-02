@@ -8,6 +8,9 @@ APP=""; [ -f "$UNIT" ] && APP="$(sed -n 's/^WorkingDirectory=//p' "$UNIT")"
 systemctl --user disable --now homebase.service 2>/dev/null || true
 rm -rf "$UNIT" "${UNIT}.d"
 systemctl --user daemon-reload
+if [ -f "$HOME/.local/bin/homebase" ] && grep -q 'server/cli\.mjs' "$HOME/.local/bin/homebase" 2>/dev/null; then
+  rm -f "$HOME/.local/bin/homebase"
+fi
 
 if [ -n "$APP" ] && [ -f "$APP/server/index.mjs" ] && [ ! -e "$APP/package-lock.json" ] && [ ! -d "$APP/src" ]; then
   rm -rf "$APP"; echo "Removed $APP"

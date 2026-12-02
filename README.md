@@ -136,6 +136,7 @@ Optional sections (leave them out if they don't apply):
 `tailscale.socket` defaults to `$XDG_RUNTIME_DIR/homebase/serve.sock` (using `/run/user/<uid>` when `XDG_RUNTIME_DIR` is unset), with `~/.local/state/homebase/serve.sock` as the fallback. A custom path must be absolute and at most 100 bytes.
 
 - **`access.allowedOrigins`** defaults to `[]`. On each host the fleet page reads, list the exact HTTPS origin of the dashboard serving the fleet page, including any non-default port. Entries must omit wildcards, paths, and trailing slashes.
+- **`discovery.enabled`** defaults to `true`. Controls whether `GET /api/v1/discovery` may list same-tailnet peers from local `tailscale status --json`.
 
 After editing, restart with `systemctl --user restart homebase`. The `HOMEBASE_PORT`, `HOMEBASE_TAILSCALE_ORIGIN`, `HOMEBASE_TAILSCALE_LOGIN`, and `HOMEBASE_SERVE_SOCKET` environment variables override the file.
 
@@ -163,9 +164,15 @@ Legacy API compatibility in 2.0
 
 Open `https://<host>:8443/fleet` or select **Fleet** in the dashboard header. Each machine has a card with its online state, CPU use, memory use and root-disk use. Select a card to open that machine's dashboard.
 
-Select **Add machine**, enter its tailnet address and port, and verify its display name and short host ID before saving. You can rename or remove cards. This browser stores the registry and last readings for this page origin. It stores the page's own host ID under `homebase.fleet.self.v1`.
+There are three ways to add machines to `/fleet` (every method verifies HTTPS TLS, live `/api/v1/identity`, and authorization before saving):
 
-Open the fleet page from one machine. Each other machine needs that page's exact HTTPS origin, including its port, in `access.allowedOrigins`. The machine serving the page reads its own data directly.
+- **Manual address:** select **Add machine**, enter its tailnet MagicDNS address and port (e.g. `machine-b.<tailnet>.ts.net:8443`), and confirm its display name and short host ID.
+- **QR pairing:** run `homebase pair` (or `npm run pair`) on the target host to render a secret-free QR code and pairing link containing protocol version, host UUID, display name and HTTPS endpoint. Pass `--fleet-origin https://machine-a.<tailnet>.ts.net:8443` if your preferred fleet origin is not yet listed in `access.allowedOrigins`. Scan the QR with your phone or paste the pairing link into **Add machine**.
+- **Tailnet discovery:** select **Find on tailnet** to read same-tailnet peers from the host's local `tailscale status --json` (`GET /api/v1/discovery`, same-origin only) and probe them directly from your browser with bounded concurrency. Add verified machines individually.
+
+Each browser origin stores its own registry and last-known readings (`homebase.fleet.self.v1` pins the page's own host ID). Use **Import / Export** to move a secret-free JSON registry between devices or browsers; imports validate every entry, handle endpoint moves, and refuse to overwrite an existing address whose pinned host ID differs.
+
+Open the fleet page from one preferred machine. Each other machine needs that page's exact HTTPS origin, including its port, in `access.allowedOrigins`. The machine serving the page reads its own data directly.
 
 Rollout
 

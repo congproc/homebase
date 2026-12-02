@@ -23,6 +23,7 @@ export function crossOriginAllowed({method, pathname, origin, allowedOrigins}) {
   return (method === 'GET' || method === 'OPTIONS')
     && FLEET_READ_PATHS.includes(pathname)
     && typeof origin === 'string'
+    && Array.isArray(allowedOrigins)
     && allowedOrigins.includes(origin);
 }
 

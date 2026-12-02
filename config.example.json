@@ -16,6 +16,9 @@
   "tailscale": {
     "socket": null
   },
+  "discovery": {
+    "enabled": true
+  },
   "traffic": {
     "logDir": "~/.local/state/homebase-sites",
     "controlFile": "~/.config/homebase/access-control.json",

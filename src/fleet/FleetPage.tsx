@@ -1,13 +1,17 @@
 import {useCallback, useEffect, useId, useLayoutEffect, useRef, useState} from 'react';
-import type {FormEvent} from 'react';
 import {LogoMark, useStatusFavicon} from '../components/brand';
+import {AddMachineForm} from './AddMachineForm';
+import {failureNote, fetchResult, lookupIdentity} from './api';
+import type {Failure} from './api';
+import {DiscoveryPanel} from './DiscoveryPanel';
 import {ago, when} from './format.mjs';
+import {RegistryTransfer} from './RegistryTransfer';
 import {
-  addMachine, CANT_REACH_HINT, classify, clearSnapshot, diskLevel, isDisplayName, isHostId,
-  isStale, loadRegistry, loadSnapshots, normalizeAddress, POLL_MS, removeMachine, renameMachine,
-  saveRegistry, saveSnapshot, STALE_MS, TIMEOUT_MS,
+  addMachine, classify, clearSnapshot, diskLevel, isHostId, isStale, loadRegistry, loadSnapshots,
+  normalizeAddress, parsePairingInput, POLL_MS, removeMachine, renameMachine, saveRegistry,
+  saveSnapshot, STALE_MS, trustMachine, updateMachineEndpoint,
 } from './state.mjs';
-import type {Machine, Snapshot} from './state.mjs';
+import type {Machine, PairingPayload, Snapshot} from './state.mjs';
 
 const SELF_KEY = 'homebase.fleet.self.v1';
 const storage = {
@@ -15,17 +19,18 @@ const storage = {
   setItem: (key: string, value: string) => window.localStorage.setItem(key, value),
 };
 
-type PollResult = Parameters<typeof classify>[0];
-type Failure = {state: 'cant-reach' | 'not-authorized' | 'not-compatible'; status?: number};
-type CardStatus = {state: 'connecting' | 'online'} | Failure | {state: 'identity-changed'; newHostId: string};
-type Identity = Pick<Machine, 'hostId' | 'displayName'>;
+type CardStatus =
+  | {state: 'connecting' | 'online'}
+  | Failure
+  | {state: 'identity-changed'; newHostId: string; newDisplayName: string | null};
 type Level = 'ok' | 'warn' | 'critical';
 type ReportedLevel = Level | 'pending';
+type ActivePanel = null | 'add' | 'discover' | 'transfer';
 
 const statusLabel = {
   connecting: 'Connecting',
   online: 'Online',
-  'cant-reach': "Can’t reach",
+  'cant-reach': 'Can’t reach',
   'not-authorized': 'No access',
   'not-compatible': 'Not compatible',
   'identity-changed': 'Identity changed',
@@ -39,45 +44,6 @@ function loadSelfHostId(): string | null {
   } catch {
     return null;
   }
-}
-
-async function fetchResult(endpoint: 'identity' | 'summary', address: string | null): Promise<PollResult> {
-  const path = `/api/v1/${endpoint}`;
-  try {
-    const response = await fetch(address === null ? path : `https://${address}${path}`, {
-      ...(address === null ? {} : {mode: 'cors', credentials: 'omit'}),
-      cache: 'no-store',
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    if (response.status !== 200) return {ok: false, status: response.status};
-    return {ok: true, status: 200, body: await response.json()};
-  } catch (error) {
-    return error instanceof SyntaxError ? {ok: true, status: 200, body: null} : {ok: false};
-  }
-}
-
-async function lookupIdentity(address: string | null): Promise<{state: 'verified'; identity: Identity} | Failure> {
-  const result = await fetchResult('identity', address);
-  if (result.ok && result.body && typeof result.body === 'object' &&
-      'hostId' in result.body && isHostId(result.body.hostId) &&
-      'displayName' in result.body && isDisplayName(result.body.displayName)) {
-    const {hostId, displayName} = result.body;
-    return {state: 'verified', identity: {hostId, displayName}};
-  }
-  if (result.status === undefined) return {state: 'cant-reach'};
-  if (result.status === 403) return {state: 'not-authorized'};
-  return {state: 'not-compatible', status: result.status};
-}
-
-function failureNote({state, status}: Failure) {
-  if (state === 'cant-reach') return CANT_REACH_HINT;
-  if (state === 'not-authorized') {
-    return 'Your Tailscale login has no role on this machine. Add it to access.roles in its config.';
-  }
-  if (status === 404) {
-    return "This machine’s Homebase is too old for the fleet page. Update it to 2.1 or later.";
-  }
-  return `It answered with HTTP ${status}. Open its dashboard to check it.`;
 }
 
 function cardLevel(state: keyof typeof statusLabel, disk: Level): Level {
@@ -96,13 +62,6 @@ function WarnIcon({level}: {level: 'warn' | 'critical'}) {
   </svg>;
 }
 
-function CheckIcon() {
-  return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-    strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="m5 12 4 4L19 6" />
-  </svg>;
-}
-
 function Metrics({snapshot, dimmed, level}: {snapshot: Snapshot; dimmed: boolean; level: Level}) {
   return <dl className={dimmed ? 'metrics dimmed' : 'metrics'}>
     <div><dt>CPU</dt><dd><span>{Math.round(snapshot.cpu)}<small>%</small></span></dd></div>
@@ -116,8 +75,9 @@ function Metrics({snapshot, dimmed, level}: {snapshot: Snapshot; dimmed: boolean
   </dl>;
 }
 
-function CardActions({label, defaultLabel, onRename, onRemove}: {
+function CardActions({label, rawLabel, defaultLabel, onRename, onRemove}: {
   label: string;
+  rawLabel: string | null;
   defaultLabel: string;
   onRename: (label: string | null) => void;
   onRemove: () => void;
@@ -143,7 +103,7 @@ function CardActions({label, defaultLabel, onRename, onRemove}: {
   return <div className="card-actions">
     {mode === 'idle' && <>
       <button className="text-button" aria-label={`Rename ${label}`} ref={renameButton} onClick={() => {
-        setEditLabel(label);
+        setEditLabel(rawLabel ?? '');
         setMode('rename');
       }}>Rename</button>
       <button className="text-button" aria-label={`Remove ${label}`} ref={removeButton}
@@ -151,7 +111,8 @@ function CardActions({label, defaultLabel, onRename, onRemove}: {
     </>}
     {mode === 'rename' && <form className="rename-form" onSubmit={event => {
       event.preventDefault();
-      onRename(editLabel.trim() || null);
+      const trimmed = editLabel.trim();
+      onRename(trimmed && trimmed !== defaultLabel ? trimmed : null);
       close(renameButton);
     }} onKeyDown={event => {
       if (event.key === 'Escape') {
@@ -182,17 +143,19 @@ type CardProps = {
   label?: string | null;
   refresh: number;
   onLevel: (key: string, level: ReportedLevel) => void;
-  onPinSelf?: (hostId: string) => void;
-  onTrust: (hostId: string) => void;
+  onPinSelf?: (hostId: string, displayName: string) => void;
+  onSelfDisplayName?: (displayName: string) => void;
+  onTrust: (hostId: string, displayName: string | null) => {ok: true} | {ok: false; error: string};
   onRename?: (label: string | null) => void;
   onRemove?: () => void;
 };
 
 function FleetCard({
-  machineKey, address, hostId, label, refresh, onLevel, onPinSelf, onTrust, onRename, onRemove,
+  machineKey, address, hostId, label = null, refresh, onLevel, onPinSelf, onSelfDisplayName, onTrust, onRename, onRemove,
 }: CardProps) {
   const headingId = useId();
   const [status, setStatus] = useState<CardStatus>({state: 'connecting'});
+  const [trustError, setTrustError] = useState('');
   const [snapshot, setSnapshot] = useState<Snapshot | null>(() => {
     const snapshots = loadSnapshots(storage);
     const stored = hostId && Object.hasOwn(snapshots, hostId) ? snapshots[hostId] : null;
@@ -203,26 +166,31 @@ function FleetCard({
   useEffect(() => {
     let timer: number | undefined;
     let requestId = 0;
+    let activeController: AbortController | null = null;
     const saved: Machine | null = hostId === null
       ? null
       : {address: address ?? location.host, hostId, displayName: '', label: null, addedAt: 0};
 
     async function poll() {
+      activeController?.abort();
+      const controller = new AbortController();
+      activeController = controller;
       const request = ++requestId;
       setNow(Date.now());
       if (saved === null) {
-        const result = await lookupIdentity(null);
-        if (request !== requestId) return;
-        if (result.state === 'verified') onPinSelf?.(result.identity.hostId);
+        const result = await lookupIdentity(null, controller.signal);
+        if (request !== requestId || controller.signal.aborted) return;
+        if (result.state === 'verified') onPinSelf?.(result.identity.hostId, result.identity.displayName);
         else setStatus(result);
         return;
       }
 
-      const result = await fetchResult('summary', address);
-      if (request !== requestId) return;
+      const result = await fetchResult('summary', address, controller.signal);
+      if (request !== requestId || controller.signal.aborted) return;
       const reading = classify(result, saved);
       if (reading.state === 'online') {
-        const {cpu, memory, disk} = reading.data;
+        const {cpu, memory, disk, displayName} = reading.data;
+        if (address === null && displayName) onSelfDisplayName?.(displayName);
         const at = Date.now();
         const values = {
           cpu: cpu.percent,
@@ -233,6 +201,7 @@ function FleetCard({
         saveSnapshot(storage, saved.hostId, values);
         setSnapshot(values);
         setNow(at);
+        setTrustError('');
       }
       setStatus(reading.state === 'not-compatible' ? {...reading, status: result.status} : reading);
     }
@@ -244,6 +213,7 @@ function FleetCard({
         timer = window.setInterval(poll, POLL_MS);
       } else {
         requestId++;
+        activeController?.abort();
       }
     }
 
@@ -251,10 +221,11 @@ function FleetCard({
     document.addEventListener('visibilitychange', syncVisibility);
     return () => {
       requestId++;
+      activeController?.abort();
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', syncVisibility);
     };
-  }, [address, hostId, onPinSelf, refresh]);
+  }, [address, hostId, onPinSelf, onSelfDisplayName, refresh]);
 
   useEffect(() => {
     if (!snapshot || isStale(snapshot.at, now)) return;
@@ -309,101 +280,14 @@ function FleetCard({
     </div>
     {identityChanged && <div className="identity-change">
       <p>A different Homebase now answers at this address (host ID <code>{hostId?.slice(0, 8)}</code> → <code>{status.newHostId.slice(0, 8)}</code>). Trust it only if you reinstalled or replaced this machine.</p>
-      <button className="button" onClick={() => onTrust(status.newHostId)}>Trust the new one</button>
+      <button className="button" onClick={() => {
+        const res = onTrust(status.newHostId, status.newDisplayName);
+        setTrustError(res.ok ? '' : res.error);
+      }}>Trust the new one</button>
+      {trustError && <p className="form-error trust-error">{trustError}</p>}
     </div>}
-    {onRename && onRemove && <CardActions label={name} defaultLabel={defaultLabel} onRename={onRename} onRemove={onRemove} />}
+    {onRename && onRemove && <CardActions label={name} rawLabel={label} defaultLabel={defaultLabel} onRename={onRename} onRemove={onRemove} />}
   </article>;
-}
-
-function AddMachineForm({onSave, onClose}: {onSave: (machine: Machine) => void; onClose: () => void}) {
-  const [input, setInput] = useState('');
-  const [checking, setChecking] = useState(false);
-  const [verified, setVerified] = useState<(Identity & {address: string}) | null>(null);
-  const [failure, setFailure] = useState<(Failure & {address: string}) | null>(null);
-  const [error, setError] = useState('');
-  const [copied, setCopied] = useState(false);
-  const snippet = `"access": {"allowedOrigins": ["${location.origin}"]}`;
-
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') onClose();
-    }
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
-
-  useEffect(() => {
-    if (!copied) return;
-    const timer = window.setTimeout(() => setCopied(false), 1_500);
-    return () => window.clearTimeout(timer);
-  }, [copied]);
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (checking) return;
-    setError('');
-    if (verified) {
-      try {
-        onSave({...verified, label: null, addedAt: Date.now()});
-      } catch (error) {
-        setError(error instanceof Error ? error.message : 'Unable to add machine');
-      }
-      return;
-    }
-
-    setFailure(null);
-    setCopied(false);
-    const address = normalizeAddress(input.trim());
-    if (!address) {
-      setError('Enter just the address, like nas.tail1234.ts.net:8443 (no http://, no path).');
-      return;
-    }
-    setChecking(true);
-    const result = await lookupIdentity(address);
-    setChecking(false);
-    if (result.state === 'verified') setVerified({address, ...result.identity});
-    else setFailure({...result, address});
-  }
-
-  function copy() {
-    void navigator.clipboard?.writeText(snippet).then(() => setCopied(true), () => {});
-  }
-
-  return <form className="add-form" onSubmit={submit}>
-    <label htmlFor="fleet-address">Tailnet address</label>
-    <input id="fleet-address" type="text" autoFocus inputMode="url" enterKeyHint="go" autoCapitalize="none"
-      autoComplete="off" autoCorrect="off" spellCheck={false}
-      aria-describedby="fleet-address-help fleet-address-status" aria-invalid={Boolean(error || failure)}
-      placeholder="machine.tailnet.ts.net:8443" value={input} disabled={checking} onChange={event => {
-        setInput(event.target.value);
-        setVerified(null);
-        setFailure(null);
-        setError('');
-        setCopied(false);
-      }} />
-    <p id="fleet-address-help" className="field-help">The address you open its dashboard at, e.g. nas.tail1234.ts.net:8443</p>
-    <div id="fleet-address-status" aria-live="polite">
-      {verified && <p className="verified"><CheckIcon /> Found <strong>{verified.displayName}</strong> · host ID <code>{verified.hostId.slice(0, 8)}</code></p>}
-      {error && <p className="form-error">{error}</p>}
-      {failure?.state === 'cant-reach' && <>
-        <p className="form-error">Can’t reach {failure.address}.</p>
-        <p>On that machine, add this page’s origin to config.json, then restart Homebase:</p>
-        <div className="origin-entry">
-          <code>{snippet}</code>
-          {typeof navigator.clipboard?.writeText === 'function' &&
-            <button type="button" className="text-button" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>}
-        </div>
-      </>}
-      {failure?.state === 'not-authorized' && <p className="form-error">No access: {failureNote(failure)}</p>}
-      {failure?.state === 'not-compatible' && <p className="form-error">Not compatible (HTTP {failure.status}): {failureNote(failure)}</p>}
-    </div>
-    <div className="form-actions">
-      <button className="button primary" disabled={checking || !input.trim()}>
-        {verified ? `Add ${verified.displayName}` : checking ? 'Checking…' : 'Verify'}
-      </button>
-      <button type="button" className="text-button" onClick={onClose}>Cancel</button>
-    </div>
-  </form>;
 }
 
 function cardKey(address: string | null, hostId: string | null) {
@@ -412,26 +296,46 @@ function cardKey(address: string | null, hostId: string | null) {
 
 type FocusTarget = {kind: 'add-button' | 'added-card'} | {kind: 'after-remove'; index: number};
 
+function consumeHashPairing(local: boolean): {pairing: PairingPayload | null; error: string} {
+  if (local || !location.hash.startsWith('#pair=')) return {pairing: null, error: ''};
+  const parsed = parsePairingInput(location.hash);
+  window.history.replaceState(null, '', location.pathname + location.search);
+  if (!parsed) return {pairing: null, error: ''};
+  return parsed.ok ? {pairing: parsed.pairing, error: ''} : {pairing: null, error: parsed.error};
+}
+
 export function FleetPage() {
   const local = location.protocol === 'http:';
+  const selfAddress = local ? null : normalizeAddress(location.host);
+  const [initialHash] = useState(() => consumeHashPairing(local));
   const [selfHostId, setSelfHostId] = useState(loadSelfHostId);
+  const [selfDisplayName, setSelfDisplayName] = useState(() => location.hostname.split('.')[0] || 'homebase');
   const [machines, setMachines] = useState(() => loadRegistry(storage));
   const [refresh, setRefresh] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
-  const [adding, setAdding] = useState(false);
+  const [panel, setPanel] = useState<ActivePanel>(() => initialHash.pairing ? 'add' : null);
+  const [pendingPairing, setPendingPairing] = useState<PairingPayload | null>(() => initialHash.pairing);
+  const [pairNotice, setPairNotice] = useState(() => initialHash.error);
   const [editing, setEditing] = useState(false);
   const [levels, setLevels] = useState<Record<string, ReportedLevel>>({});
   const cardsRef = useRef<HTMLDivElement>(null);
   const addButtonRef = useRef<HTMLButtonElement>(null);
   const focusTarget = useRef<FocusTarget | null>(null);
 
-  const pinSelf = useCallback((hostId: string) => {
+  const pinSelf = useCallback((hostId: string, displayName?: string) => {
     try {
       storage.setItem(SELF_KEY, JSON.stringify({hostId}));
     } catch {
       // Keep the pin for this session if storage is unavailable.
     }
     setSelfHostId(hostId);
+    if (displayName) setSelfDisplayName(displayName);
+    setMachines(previous => {
+      if (!previous.some(saved => saved.hostId === hostId)) return previous;
+      const filtered = previous.filter(saved => saved.hostId !== hostId);
+      saveRegistry(storage, filtered);
+      return filtered;
+    });
   }, []);
 
   const reportLevel = useCallback((key: string, level: ReportedLevel) => {
@@ -446,9 +350,10 @@ export function FleetPage() {
     });
   }
 
-  const closeAddForm = useCallback(() => {
+  const closePanel = useCallback(() => {
     focusTarget.current = {kind: 'add-button'};
-    setAdding(false);
+    setPendingPairing(null);
+    setPanel(null);
   }, []);
 
   useLayoutEffect(() => {
@@ -465,7 +370,7 @@ export function FleetPage() {
     }
     addButtonRef.current?.focus({preventScroll: target.kind === 'added-card'});
     if (target.kind === 'added-card') cardsRef.current?.lastElementChild?.scrollIntoView({block: 'nearest'});
-  }, [adding, machines]);
+  }, [panel, machines]);
 
   useEffect(() => {
     if (refresh === 0) return;
@@ -476,6 +381,31 @@ export function FleetPage() {
   function updateRegistry(next: Machine[]) {
     saveRegistry(storage, next);
     setMachines(next);
+  }
+
+  function handleAddMachine(machine: Machine, closeAfter: boolean) {
+    if (machine.address === selfAddress || (selfHostId !== null && machine.hostId === selfHostId)) {
+      throw new Error('Already added');
+    }
+    updateRegistry(addMachine(machines, machine));
+    if (closeAfter) {
+      focusTarget.current = {kind: 'added-card'};
+      setPendingPairing(null);
+      setPanel(null);
+    }
+  }
+
+  function handleUpdateEndpoint(hostId: string, newAddress: string, displayName: string, closeAfter: boolean) {
+    const previous = machines.find(saved => saved.hostId === hostId);
+    const result = updateMachineEndpoint(machines, hostId, newAddress, displayName);
+    if (!result.ok) throw new Error(result.error);
+    if (previous) forgetLevel(cardKey(previous.address, previous.hostId));
+    updateRegistry(result.machines);
+    if (closeAfter) {
+      focusTarget.current = {kind: 'add-button'};
+      setPendingPairing(null);
+      setPanel(null);
+    }
   }
 
   const selfKey = cardKey(null, selfHostId);
@@ -526,14 +456,19 @@ export function FleetPage() {
         {summary}
       </p>
     </div>
+    {pairNotice && <div className="notice-banner" role="alert">
+      <p>{pairNotice}</p>
+      <button type="button" className="text-button" onClick={() => setPairNotice('')}>Dismiss</button>
+    </div>}
     {local && <p className="local-note">Open the fleet page through your tailnet address to see other machines.</p>}
     <div className="cards" ref={cardsRef}>
       <FleetCard key={selfKey} machineKey={selfKey} address={null} hostId={selfHostId}
-        refresh={refresh} onLevel={reportLevel} onPinSelf={pinSelf}
-        onTrust={hostId => {
+        refresh={refresh} onLevel={reportLevel} onPinSelf={pinSelf} onSelfDisplayName={setSelfDisplayName}
+        onTrust={(hostId, displayName) => {
           if (selfHostId !== null) clearSnapshot(storage, selfHostId);
           forgetLevel(selfKey);
-          pinSelf(hostId);
+          pinSelf(hostId, displayName ?? undefined);
+          return {ok: true};
         }} />
       {visibleMachines.map((machine, index) => {
         const key = cardKey(machine.address, machine.hostId);
@@ -546,24 +481,54 @@ export function FleetPage() {
             forgetLevel(key);
             if (machines.length === 1) setEditing(false);
           } : undefined}
-          onTrust={hostId => {
+          onTrust={(newHostId, newDisplayName) => {
+            const trusted = trustMachine(machines, machine.address, newHostId, newDisplayName, selfHostId);
+            if (!trusted.ok) return trusted;
             clearSnapshot(storage, machine.hostId);
             forgetLevel(key);
-            updateRegistry(machines.map(saved => saved.address === machine.address ? {...saved, hostId} : saved));
+            updateRegistry(trusted.machines);
+            return {ok: true};
           }} />;
       })}
     </div>
-    {!local && machines.length === 0 && !adding &&
-      <p className="local-note">Add your other machines by their tailnet address. Each one needs this page’s origin, <code>{location.origin}</code>, in its access.allowedOrigins.</p>}
-    {!local && (adding
-      ? <AddMachineForm onClose={closeAddForm} onSave={machine => {
-        if (machine.address === normalizeAddress(location.host) || machine.hostId === selfHostId) throw new Error('Already added');
-        updateRegistry(addMachine(machines, machine));
-        focusTarget.current = {kind: 'added-card'};
-        setAdding(false);
-      }} />
-      : <button className="button add-machine" ref={addButtonRef} onClick={() => setAdding(true)}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
-        strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>Add machine</button>)}
+    {!local && machines.length === 0 && panel === null &&
+      <p className="local-note">Add your other machines by tailnet address, scan a <code>homebase pair</code> QR code, or scan your tailnet below. Each machine needs <code>{location.origin}</code> in its access.allowedOrigins.</p>}
+    {!local && panel === null && <div className="fleet-actions">
+      <button className="button add-machine" ref={addButtonRef} onClick={() => { setPendingPairing(null); setPanel('add'); }}>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+          strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+        Add machine
+      </button>
+      <div className="secondary-actions">
+        <button type="button" className="button" onClick={() => setPanel('discover')}>Find on tailnet</button>
+        <button type="button" className="button" onClick={() => setPanel('transfer')}>Import / Export</button>
+      </div>
+    </div>}
+    {!local && panel === 'add' && <AddMachineForm
+      initialPairing={pendingPairing}
+      existingMachines={machines}
+      selfHostId={selfHostId}
+      selfAddress={selfAddress}
+      onClose={closePanel}
+      onSave={machine => handleAddMachine(machine, true)}
+      onUpdateEndpoint={(hostId, newAddress, displayName) => handleUpdateEndpoint(hostId, newAddress, displayName, true)}
+    />}
+    {!local && panel === 'discover' && <DiscoveryPanel
+      existingMachines={machines}
+      selfHostId={selfHostId}
+      selfAddress={selfAddress}
+      onClose={closePanel}
+      onAdd={machine => handleAddMachine(machine, false)}
+      onUpdateEndpoint={(hostId, newAddress, displayName) => handleUpdateEndpoint(hostId, newAddress, displayName, false)}
+    />}
+    {!local && panel === 'transfer' && <RegistryTransfer
+      machines={machines}
+      selfAddress={selfAddress}
+      selfHostId={selfHostId}
+      selfDisplayName={selfDisplayName}
+      onImport={next => updateRegistry(next)}
+      onClose={closePanel}
+    />}
     <a className="dashboard-link" href="/">This machine’s dashboard</a>
   </main>;
 }

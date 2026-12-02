@@ -4,6 +4,7 @@ import {createAudit} from './audit.mjs';
 import {authorize} from './authz.mjs';
 import {config, ROOT} from './config.mjs';
 import {corsHeaders, fleetConnectSrc, FLEET_READ_PATHS} from './cors.mjs';
+import {createDiscovery} from './discovery.mjs';
 import {loadIdentity} from './identity.mjs';
 import {prepareServeSocket, listenServeSocket} from './serve-socket.mjs';
 import {getPowerState, savePowerSettings} from './services.mjs';
@@ -291,13 +292,15 @@ async function readBody(req) {
   catch { return {ok: false, status: 400, code: 'bad_request', message: 'Invalid JSON'}; }
 }
 
+const discovery = createDiscovery({enabled: config.discovery.enabled, remoteOrigin: config.tailscale.origin});
 const v1 = createV1Router({
   identity, agentVersion: VERSION, platform: PLATFORM,
   features: () => snapshot?.features ?? resolveFeatures(detectFeatures({...featureConfig, which: {}}), config.features),
   legacyGet: (pathname, url) => GET_ROUTES[pathname](url),
   statusObject: async () => (await getStatusEntry()).data,
   summary: async () => {
-    if (!snapshot || Date.now() - snapshot.at > 15_000) await collect();
+    if (!snapshot) await collect();
+    else if (Date.now() - snapshot.at > 15_000) await collect().catch(() => {});
     const {uptime, cpu, memory: {percent, used, total}, disk} = snapshot;
     return {
       displayName: identity?.displayName ?? HOSTNAME,
@@ -307,6 +310,7 @@ const v1 = createV1Router({
       disk: disk ? {...disk, mount: '/'} : null,
     };
   },
+  discovery: opts => discovery.list(opts),
   legacyPost: handlePost,
   checkToken,
   authorize,
@@ -340,7 +344,7 @@ async function handle(req, res, transport) {
     actor = access.actor;
     if (preflight) return res.writeHead(204, SECURITY_HEADERS).end();
     if (pathname === '/api' || pathname.startsWith('/api/')) {
-      if (!((method === 'GET' || method === 'OPTIONS') && FLEET_READ_PATHS.includes(pathname))) await markViewed();
+      if (!((method === 'GET' || method === 'OPTIONS') && (FLEET_READ_PATHS.includes(pathname) || pathname === '/api/v1/discovery'))) await markViewed();
       if (isV1) {
         const {status, body} = await v1.handle({method, pathname, url, headers: req.headers, readBody: readRequestBody, actor});
         return reply(status, body);

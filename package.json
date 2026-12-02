@@ -1,14 +1,18 @@
 {
   "name": "homebase",
-  "version": "2.1.1",
+  "version": "2.2.0",
   "private": true,
   "engines": {
     "node": ">=22.13.0"
+  },
+  "bin": {
+    "homebase": "server/cli.mjs"
   },
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "vite build",
     "start": "node server/index.mjs",
+    "pair": "node server/cli.mjs pair",
     "test": "node --test \"tests/*.test.mjs\" && python3 -B -m unittest discover -s tests -p \"test_*.py\"",
     "typecheck": "tsc --noEmit -p .",
     "lint": "eslint app src server scripts",

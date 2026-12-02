@@ -257,6 +257,7 @@ test('core schemas cover envelope, error codes, identity, capabilities, and stat
 
 test('legacy query parameters are documented on v1 mirror GET routes', () => {
   const paramNames = path => (doc.paths[path]?.get?.parameters || []).filter(p => p.in === 'query').map(p => p.name);
+  assert.deepEqual(paramNames('/api/v1/discovery'), ['refresh']);
   assert.deepEqual(paramNames('/api/v1/traffic'), ['site', 'range']);
   assert.deepEqual(paramNames('/api/v1/ai/limits'), ['refresh']);
   assert.deepEqual(paramNames('/api/v1/storage/cleanup'), ['mount', 'refresh']);

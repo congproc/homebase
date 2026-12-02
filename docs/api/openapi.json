@@ -92,6 +92,49 @@
         }
       }
     },
+    "/api/v1/discovery": {
+      "get": {
+        "operationId": "getDiscovery",
+        "summary": "Discover same-tailnet peer candidates via local Tailscale status",
+        "description": "Returns same-tailnet peer candidates extracted from local `tailscale status --json` without performing network scans or exposing secrets. Same-origin only; clients must verify each candidate's TLS certificate, identity, and authorization directly.",
+        "tags": [
+          "bootstrap"
+        ],
+        "x-homebase-role": "viewer",
+        "parameters": [
+          {
+            "name": "refresh",
+            "in": "query",
+            "required": false,
+            "description": "Pass \"1\" to bypass the short-lived Tailscale status cache.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Enveloped discovery candidate list.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscoveryEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/capabilities": {
       "get": {
         "operationId": "getCapabilities",
@@ -1722,6 +1765,80 @@
             "properties": {
               "data": {
                 "$ref": "#/components/schemas/Summary"
+              }
+            }
+          }
+        ]
+      },
+      "DiscoveryCandidate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "dnsName", "os", "online", "addresses"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Short MagicDNS peer name."
+          },
+          "dnsName": {
+            "type": "string",
+            "description": "Canonical MagicDNS hostname without a trailing dot."
+          },
+          "os": {
+            "type": "string",
+            "description": "Lowercase peer operating system reported by Tailscale."
+          },
+          "online": {
+            "type": "boolean",
+            "description": "Whether Tailscale currently reports the peer online."
+          },
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Candidate host[:port] endpoints for client-side verification."
+          }
+        }
+      },
+      "Discovery": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["enabled", "available", "tailnet", "candidates"],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether agent-assisted discovery is enabled in config."
+          },
+          "available": {
+            "type": "boolean",
+            "description": "Whether Tailscale status returned a usable tailnet suffix."
+          },
+          "tailnet": {
+            "type": ["string", "null"],
+            "description": "Tailnet MagicDNS suffix (e.g. tail1234.ts.net), or null when unavailable."
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiscoveryCandidate"
+            }
+          },
+          "error": {
+            "type": "string",
+            "description": "Optional reason discovery was unavailable."
+          }
+        }
+      },
+      "DiscoveryEnvelope": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Envelope"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/Discovery"
               }
             }
           }

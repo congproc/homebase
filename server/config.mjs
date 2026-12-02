@@ -79,6 +79,7 @@ export const config = Object.freeze({
   hiddenUnits: ['server-night-sleep', 'snap.', ...(Array.isArray(file.hiddenUnits) ? file.hiddenUnits : [])],
   traffic: {sites, logDir: expand(file.traffic?.logDir) || path.join(home, '.local/state/homebase-sites'), controlFile: expand(file.traffic?.controlFile) || path.join(home, '.config/homebase/access-control.json')},
   updates: {check: file.updates?.check !== false},
+  discovery: Object.freeze({enabled: file.discovery?.enabled !== false}),
   energy,
   aiLimits: {enabled: rawAi.enabled !== false, claudeApi: rawAi.claudeApi !== false, codexApi: rawAi.codexApi !== false, antigravityApi: rawAi.antigravityApi !== false, warnAt: aiWarnAt},
   features: parseOverrides(file.features),

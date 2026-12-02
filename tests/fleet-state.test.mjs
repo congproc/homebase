@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  REGISTRY_KEY, SNAPSHOT_KEY, POLL_MS, TIMEOUT_MS, STALE_MS, CANT_REACH_HINT,
-  normalizeAddress, loadRegistry, saveRegistry, addMachine, removeMachine,
-  renameMachine, classify, loadSnapshots, saveSnapshot, clearSnapshot, isStale,
-  diskLevel,
+  REGISTRY_KEY, SNAPSHOT_KEY, REGISTRY_EXPORT_FORMAT, REGISTRY_EXPORT_VERSION,
+  POLL_MS, TIMEOUT_MS, STALE_MS, CANT_REACH_HINT,
+  normalizeAddress, tailnetSuffix, validateFleetAddress, parsePairingInput,
+  loadRegistry, saveRegistry, addMachine, removeMachine, renameMachine,
+  trustMachine, updateMachineEndpoint, exportRegistry, planRegistryImport, applyRegistryImport,
+  classify, loadSnapshots, saveSnapshot, clearSnapshot, isStale, diskLevel,
 } from '../src/fleet/state.mjs';
 
 function memoryStorage() {
@@ -133,7 +135,9 @@ test('classify maps results to states', () => {
 test('identity change blocks data and keeps snapshot', () => {
   const storage = memoryStorage();
   saveSnapshot(storage, machine.hostId, snapshot);
-  assert.deepEqual(classify(summary('replacement'), machine), {state: 'identity-changed', newHostId: 'replacement'});
+  assert.deepEqual(classify(summary('replacement'), machine), {
+    state: 'identity-changed', newHostId: 'replacement', newDisplayName: 'Home',
+  });
   assert.deepEqual(loadSnapshots(storage), {[machine.hostId]: snapshot});
 });
 
@@ -142,7 +146,9 @@ test('classify rejects invalid host IDs before comparing identities', () => {
     assert.deepEqual(classify(summary(hostId), machine), {state: 'not-compatible'});
   }
   for (const hostId of ['x', 'x'.repeat(128)]) {
-    assert.deepEqual(classify(summary(hostId), machine), {state: 'identity-changed', newHostId: hostId});
+    assert.deepEqual(classify(summary(hostId), machine), {
+      state: 'identity-changed', newHostId: hostId, newDisplayName: 'Home',
+    });
   }
 });
 
@@ -192,4 +198,137 @@ test('storage access failures are contained', () => {
   assert.doesNotThrow(() => saveRegistry(storage, [machine]));
   assert.doesNotThrow(() => saveSnapshot(storage, machine.hostId, snapshot));
   assert.doesNotThrow(() => clearSnapshot(storage, machine.hostId));
+});
+
+test('validateFleetAddress rejects IPs, non-tailnet hosts and other tailnets with specific messages', () => {
+  const pageHost = 'cong-home.tail7113f8.ts.net';
+  assert.equal(tailnetSuffix(pageHost), 'tail7113f8.ts.net');
+  assert.deepEqual(validateFleetAddress('cong-chan-linux.tail7113f8.ts.net:8443', pageHost), {
+    ok: true,
+    address: 'cong-chan-linux.tail7113f8.ts.net:8443',
+  });
+  for (const ip of ['100.64.0.2:8443', '192.168.1.5', '[fd7a:115c:a1e0::1]:8443', '::1']) {
+    const res = validateFleetAddress(ip, pageHost);
+    assert.equal(res.ok, false, ip);
+    assert.match(res.error, /not an IP address/);
+  }
+  const wrongTailnet = validateFleetAddress('other.tail9999.ts.net:8443', pageHost);
+  assert.equal(wrongTailnet.ok, false);
+  assert.match(wrongTailnet.error, /tail7113f8\.ts\.net/);
+
+  const nonTailnet = validateFleetAddress('example.com:8443', pageHost);
+  assert.equal(nonTailnet.ok, false);
+  assert.match(nonTailnet.error, /tail7113f8\.ts\.net/);
+
+  const noPageHost = validateFleetAddress('example.com:8443', null);
+  assert.equal(noPageHost.ok, false);
+  assert.match(noPageHost.error, /\.ts\.net/);
+});
+
+test('parsePairingInput parses pairing URLs, fragments and JSON, and ignores plain addresses', () => {
+  assert.equal(parsePairingInput('nas.tail7113f8.ts.net:8443'), null);
+  assert.equal(parsePairingInput(''), null);
+
+  const hostId = '550e8400-e29b-41d4-a716-446655440000';
+  const endpoint = 'https://nas.tail7113f8.ts.net:8443';
+  const params = new URLSearchParams({v: '1', endpoint, hostId, name: 'NAS'});
+  const fullUrl = `https://cong-home.tail7113f8.ts.net:8443/fleet#pair=${params.toString()}`;
+  const expected = {
+    ok: true,
+    pairing: {protocol: 1, address: 'nas.tail7113f8.ts.net:8443', endpoint, hostId, displayName: 'NAS'},
+  };
+  assert.deepEqual(parsePairingInput(fullUrl), expected);
+  assert.deepEqual(parsePairingInput(`#pair=${params.toString()}`), expected);
+  assert.deepEqual(parsePairingInput(JSON.stringify({protocol: 1, endpoint, hostId, displayName: 'NAS', token: 'drop'})), expected);
+
+  assert.equal(parsePairingInput(`#pair=v=2&endpoint=${encodeURIComponent(endpoint)}&hostId=${hostId}&name=NAS`).ok, false);
+  assert.equal(parsePairingInput(`#pair=v=1&endpoint=http%3A%2F%2Fnas.ts.net&hostId=${hostId}&name=NAS`).ok, false);
+  assert.equal(parsePairingInput('{bad').ok, false);
+});
+
+test('trustMachine updates hostId and displayName and rejects duplicate hostIds', () => {
+  const m1 = {address: 'a.tail1.ts.net:8443', hostId: 'id-1', displayName: 'Old A', label: 'Lab', addedAt: 1};
+  const m2 = {address: 'b.tail1.ts.net:8443', hostId: 'id-2', displayName: 'Box B', label: null, addedAt: 2};
+
+  const ok = trustMachine([m1, m2], m1.address, 'id-3', 'New A', 'self-id');
+  assert.equal(ok.ok, true);
+  assert.deepEqual(ok.machines[0], {...m1, hostId: 'id-3', displayName: 'New A'});
+
+  const dupOther = trustMachine([m1, m2], m1.address, 'id-2', 'Box B', 'self-id');
+  assert.equal(dupOther.ok, false);
+  assert.match(dupOther.error, /another address/);
+
+  const dupSelf = trustMachine([m1, m2], m1.address, 'self-id', 'Self', 'self-id');
+  assert.equal(dupSelf.ok, false);
+  assert.match(dupSelf.error, /This machine/);
+});
+
+test('updateMachineEndpoint updates address while preserving label and guarding conflicts', () => {
+  const m1 = {address: 'a.tail1.ts.net:8443', hostId: 'id-1', displayName: 'A', label: 'My Lab', addedAt: 1};
+  const m2 = {address: 'b.tail1.ts.net:8443', hostId: 'id-2', displayName: 'B', label: null, addedAt: 2};
+
+  const moved = updateMachineEndpoint([m1, m2], 'id-1', 'a-new.tail1.ts.net:8443', 'A New');
+  assert.equal(moved.ok, true);
+  assert.deepEqual(moved.machines[0], {...m1, address: 'a-new.tail1.ts.net:8443', displayName: 'A New', label: 'My Lab'});
+
+  const conflict = updateMachineEndpoint([m1, m2], 'id-1', 'b.tail1.ts.net:8443');
+  assert.equal(conflict.ok, false);
+});
+
+test('exportRegistry and planRegistryImport transfer allowlisted entries safely and refuse identity conflicts', () => {
+  const self = {address: 'hub.tail7113f8.ts.net:8443', hostId: 'id-self', displayName: 'hub', addedAt: 100};
+  const m1 = {address: 'a.tail7113f8.ts.net:8443', hostId: 'id-a', displayName: 'A', label: 'Workstation', addedAt: 200};
+  const m2 = {address: 'b.tail7113f8.ts.net:8443', hostId: 'id-b', displayName: 'B', label: null, addedAt: 300};
+
+  const exported = exportRegistry([{...m1, token: 'secret'}, m2], {
+    preferredOrigin: 'https://hub.tail7113f8.ts.net:8443',
+    self,
+    exportedAt: '2026-12-03T00:00:00.000Z',
+  });
+  assert.equal(exported.format, REGISTRY_EXPORT_FORMAT);
+  assert.equal(exported.version, REGISTRY_EXPORT_VERSION);
+  assert.equal(exported.preferredOrigin, 'https://hub.tail7113f8.ts.net:8443');
+  assert.equal(exported.machines.length, 3);
+  assert.equal(JSON.stringify(exported).includes('secret'), false);
+
+  // Import onto a machine that already has m1 (unchanged), m2 at a different hostId (conflict!), and id-c moved
+  const current = [
+    m1,
+    {address: 'b.tail7113f8.ts.net:8443', hostId: 'id-b-different', displayName: 'Other B', label: null, addedAt: 50},
+    {address: 'old-c.tail7113f8.ts.net:8443', hostId: 'id-c', displayName: 'C', label: 'Keep label', addedAt: 60},
+  ];
+  const payload = JSON.stringify({
+    ...exported,
+    machines: [
+      ...exported.machines,
+      {address: 'new-c.tail7113f8.ts.net:8443', hostId: 'id-c', displayName: 'C', label: null, addedAt: 400},
+      {address: 'd.tail7113f8.ts.net:8443', hostId: 'id-d', displayName: 'D', label: null, addedAt: 500},
+      {address: 'foreign.tail9999.ts.net:8443', hostId: 'id-f', displayName: 'F', label: null, addedAt: 600},
+    ],
+  });
+
+  const planned = planRegistryImport(payload, current, {
+    selfAddress: self.address,
+    selfHostId: self.hostId,
+    pageHostname: 'hub.tail7113f8.ts.net',
+  });
+  assert.equal(planned.ok, true);
+  assert.equal(planned.plan.selfEntries.length, 1);
+  assert.equal(planned.plan.unchanged.length, 1);
+  assert.equal(planned.plan.conflicts.length, 1);
+  assert.equal(planned.plan.conflicts[0].address, 'b.tail7113f8.ts.net:8443');
+  assert.equal(planned.plan.endpointChanges.length, 1);
+  assert.equal(planned.plan.added.length, 1);
+  assert.equal(planned.plan.added[0].hostId, 'id-d');
+  assert.equal(planned.plan.invalid, 1);
+
+  const applied = applyRegistryImport(current, planned.plan, {includeEndpointChanges: true});
+  assert.equal(applied.length, 4);
+  // Conflict was NOT overwritten
+  assert.equal(applied.find(m => m.address === 'b.tail7113f8.ts.net:8443').hostId, 'id-b-different');
+  // Endpoint change preserved label
+  assert.equal(applied.find(m => m.hostId === 'id-c').address, 'new-c.tail7113f8.ts.net:8443');
+  assert.equal(applied.find(m => m.hostId === 'id-c').label, 'Keep label');
+  // New machine added
+  assert.equal(applied.find(m => m.hostId === 'id-d').address, 'd.tail7113f8.ts.net:8443');
 });

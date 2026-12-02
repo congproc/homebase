@@ -102,6 +102,20 @@ test('summary does not collect data when authorization denies access', async t =
   assert.equal(summary.mock.callCount(), 0);
 });
 
+test('discovery enforces viewer role and forwards refresh query param in envelope', async t => {
+  const data = {enabled: true, available: true, tailnet: 'tail7113f8.ts.net', candidates: []};
+  const discovery = t.mock.fn(async () => data);
+  const router = makeRouter({authorize, discovery});
+  assertError(await router.handle(request('/api/v1/discovery', {actor: {}})),
+    403, 'forbidden', 'This needs the viewer role');
+  assert.equal(discovery.mock.callCount(), 0);
+
+  assert.deepEqual(await router.handle(request('/api/v1/discovery?refresh=1', {actor: {role: 'viewer'}})), {
+    status: 200, body: {protocol: 1, hostId, agentVersion, generatedAt: time, data},
+  });
+  assert.deepEqual(discovery.mock.calls[0].arguments, [{refresh: true}]);
+});
+
 test('GET capabilities wraps the latest resolved feature states and API capabilities', async () => {
   let features = {ai: {on: false, detected: false, forced: false, reason: 'No AI agents found'}};
   const router = makeRouter({features: () => features});

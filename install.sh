@@ -63,7 +63,8 @@ UNIT_ENV="$(systemctl --user show homebase.service -p Environment --value)" || U
   }
   const login = env.get("HOMEBASE_TAILSCALE_LOGIN") || config.tailscale?.login;
   const roles = config.access?.roles;
-  const {isRole} = require(process.argv[2]);
+  let isRole = r => r === "viewer" || r === "operator" || r === "owner";
+  try { ({isRole} = require(process.argv[2])); } catch {}
   const hasRole = roles && typeof roles === "object" && !Array.isArray(roles) &&
     Object.entries(roles).some(([name, role]) => name.length > 0 && name.length <= 254 && isRole(role));
   const expectSocket = origin && (login || hasRole);
@@ -336,6 +337,17 @@ WantedBy=default.target
 UNIT
 systemctl --user daemon-reload
 systemctl --user enable homebase.service >/dev/null
+
+if [ -f "$APP/server/cli.mjs" ]; then
+  BIN_DIR="$HOME/.local/bin"
+  mkdir -p "$BIN_DIR"
+  cat > "$BIN_DIR/homebase" <<CLI
+#!/usr/bin/env bash
+export HOMEBASE_CONFIG="$CONFIG"
+exec "$NODE" "$APP/server/cli.mjs" "\$@"
+CLI
+  chmod 0755 "$BIN_DIR/homebase"
+fi
 
 if [ "$START" -eq 1 ]; then
   systemctl --user restart homebase.service

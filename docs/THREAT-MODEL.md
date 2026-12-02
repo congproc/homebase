@@ -93,6 +93,12 @@ Identity and summary reads do not keep the dashboard's five-second background co
 
 When Serve handles `/fleet` or `/fleet.html` and the configured origin is an exact HTTPS origin with a valid DNS hostname of at least four labels ending in `ts.net`, those pages extend CSP `connect-src` to `'self' https://*.<tailnet>:*`. Homebase derives `<tailnet>` by dropping the origin hostname's first label. Other pages and local TCP use `connect-src 'self'`. `Cross-Origin-Resource-Policy: same-origin` still applies to responses. CORS-mode fetches are governed by the CORS policy (`server/access.mjs`, `server/cors.mjs`, `server/index.mjs`).
 
+### 3.5 Pairing, discovery, and registry transfer (T-06, T-08)
+
+- **QR pairing (`homebase pair`).** Pairing URLs place `{v, endpoint, hostId, name}` in the URL fragment (`#pair=...`) so pairing metadata is never sent in HTTP requests or server logs, and contain zero secrets or credentials (`server/pair.mjs`, `server/cli.mjs`). Opening or pasting a pairing payload on `/fleet` always verifies live HTTPS TLS, `GET /api/v1/identity`, and authorization, and refuses registration if the live `hostId` differs from the payload's `hostId`.
+- **Agent-assisted discovery (`GET /api/v1/discovery`).** Same-origin only (`viewer` role, never in `FLEET_READ_PATHS`) and configurable via `discovery.enabled`. Reads local `tailscale status --json` without admin API tokens or network scans, filters peers to the same tailnet suffix while excluding expired, funnel, shared-in, and mobile devices, and strips IPs and keys (`server/discovery.mjs`). The client probes candidates with bounded concurrency over HTTPS and requires explicit user confirmation to save.
+- **Registry import/export.** Exports include only allowlisted registry fields (`address`, `hostId`, `displayName`, `label`, `addedAt`, plus `preferredOrigin`), excluding snapshots, tokens, and credentials. Imports validate every field, detect duplicate or changed endpoints, and refuse to overwrite an existing address whose pinned `hostId` differs (`src/fleet/state.mjs`).
+
 ## 4. Out of scope and accepted risks
 
 - Host root, physical access, or a compromised service account can bypass the local trust boundaries.

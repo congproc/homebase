@@ -9,7 +9,7 @@ import {authorize, requiredRole} from '../server/authz.mjs';
 
 const roles = ['viewer', 'operator', 'owner'];
 const gets = {
-  viewer: ['status', 'power', 'energy', 'profile', 'advisor', 'desktop', 'machine', 'update', 'alerts', 'traffic', 'ai/limits', 'storage', 'identity', 'summary', 'capabilities'],
+  viewer: ['status', 'power', 'energy', 'profile', 'advisor', 'desktop', 'machine', 'update', 'alerts', 'traffic', 'ai/limits', 'storage', 'identity', 'summary', 'discovery', 'capabilities'],
   operator: ['storage/trash', 'storage/cleanup', 'storage/item', 'storage/tree'],
 };
 const posts = {
