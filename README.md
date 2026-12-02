@@ -159,6 +159,21 @@ Legacy API compatibility in 2.0
 - Legacy POSTs require the `application/json` media type, with optional parameters. The 32 KiB body limit is counted in bytes.
 
 
+## Fleet view
+
+Open `https://<host>:8443/fleet` or select **Fleet** in the dashboard header. Each machine has a card with its online state, CPU use, memory use and root-disk use. Select a card to open that machine's dashboard.
+
+Select **Add machine**, enter its tailnet address and port, and verify its display name and short host ID before saving. You can rename or remove cards. This browser stores the registry and last readings for this page origin. It stores the page's own host ID under `homebase.fleet.self.v1`.
+
+Open the fleet page from one machine. Each other machine needs that page's exact HTTPS origin, including its port, in `access.allowedOrigins`. The machine serving the page reads its own data directly.
+
+Rollout
+
+1. Release Homebase 2.1.0 and install it on `cong-home`.
+2. Upgrade `cong-chan-linux` from 1.17 to 2.x in a terminal on that machine. Serve setup needs the one-time sudo step.
+3. On each machine, add the other machine's fleet page origin to `access.allowedOrigins`. On `cong-chan-linux`, add `https://cong-home.tail7113f8.ts.net:8443`.
+4. On your phone, open `https://cong-home.tail7113f8.ts.net:8443/fleet` and add `cong-chan-linux.tail7113f8.ts.net:8443`.
+
 ## Features
 
 Eight pages, grouped in the sidebar: **Monitor** — Overview, Resources, Storage, Traffic; **Workloads** — Services (hosted services · containers), AI & terminals (agents, Ollama models, tmux); **System** — Power (usage & cost · save power · sleep & desktop), Host. Keys `1`–`8` switch pages; old links such as `#/energy` or `#/containers` still open the right place.
