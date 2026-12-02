@@ -3,7 +3,7 @@ export const SNAPSHOT_KEY = 'homebase.fleet.snapshots.v1';
 export const POLL_MS = 10000;
 export const TIMEOUT_MS = 5000;
 export const STALE_MS = 60000;
-export const CANT_REACH_HINT = "Check it's on, running Homebase 2.1 or later, and lists this page in access.allowedOrigins.";
+export const CANT_REACH_HINT = "Check it’s on, running Homebase 2.1 or later, and lists this page in access.allowedOrigins.";
 
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);

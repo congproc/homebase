@@ -1,8 +1,8 @@
 export function ago(at, now) {
   const minutes = Math.max(1, Math.round((now - at) / 60_000));
-  if (minutes < 60) return `${minutes} min ago`;
-  if (minutes < 1_440) return `${Math.round(minutes / 60)} h ago`;
-  return `${Math.round(minutes / 1_440)} d ago`;
+  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 1_440) return `${Math.round(minutes / 60)}h ago`;
+  return `${Math.round(minutes / 1_440)}d ago`;
 }
 
 export function when(at, now, locale) {

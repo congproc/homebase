@@ -1,5 +1,6 @@
 import {useCallback, useEffect, useId, useLayoutEffect, useRef, useState} from 'react';
 import type {FormEvent} from 'react';
+import {LogoMark, useStatusFavicon} from '../components/brand';
 import {ago, when} from './format.mjs';
 import {
   addMachine, CANT_REACH_HINT, classify, clearSnapshot, diskLevel, isDisplayName, isHostId,
@@ -24,7 +25,7 @@ type ReportedLevel = Level | 'pending';
 const statusLabel = {
   connecting: 'Connecting',
   online: 'Online',
-  'cant-reach': "Can't reach",
+  'cant-reach': "Can’t reach",
   'not-authorized': 'No access',
   'not-compatible': 'Not compatible',
   'identity-changed': 'Identity changed',
@@ -74,7 +75,7 @@ function failureNote({state, status}: Failure) {
     return 'Your Tailscale login has no role on this machine. Add it to access.roles in its config.';
   }
   if (status === 404) {
-    return "This machine's Homebase is too old for the fleet page. Update it to 2.1 or later.";
+    return "This machine’s Homebase is too old for the fleet page. Update it to 2.1 or later.";
   }
   return `It answered with HTTP ${status}. Open its dashboard to check it.`;
 }
@@ -89,7 +90,7 @@ function cardLevel(state: keyof typeof statusLabel, disk: Level): Level {
 function WarnIcon({level}: {level: 'warn' | 'critical'}) {
   return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
     strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" role="img"
-    aria-label={level === 'critical' ? 'Critical: disk almost full' : 'Warning: disk getting full'}>
+    aria-label={level === 'critical' ? 'Critical: storage almost full' : 'Warning: storage getting full'}>
     <path d="m21.7 18-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3Z" />
     <path d="M12 9v4m0 4h.01" />
   </svg>;
@@ -105,9 +106,9 @@ function CheckIcon() {
 function Metrics({snapshot, dimmed, level}: {snapshot: Snapshot; dimmed: boolean; level: Level}) {
   return <dl className={dimmed ? 'metrics dimmed' : 'metrics'}>
     <div><dt>CPU</dt><dd><span>{Math.round(snapshot.cpu)}<small>%</small></span></dd></div>
-    <div><dt>Mem</dt><dd><span>{Math.round(snapshot.memory)}<small>%</small></span></dd></div>
+    <div><dt>Memory</dt><dd><span>{Math.round(snapshot.memory)}<small>%</small></span></dd></div>
     <div className={`disk-${level}`}>
-      <dt>Disk</dt>
+      <dt>Storage</dt>
       {snapshot.disk === null
         ? <dd><span aria-hidden="true">—</span><span className="sr-only">unavailable</span></dd>
         : <dd><span>{Math.round(snapshot.disk)}<small>%</small></span>{level !== 'ok' && <WarnIcon level={level} />}</dd>}
@@ -385,8 +386,8 @@ function AddMachineForm({onSave, onClose}: {onSave: (machine: Machine) => void; 
       {verified && <p className="verified"><CheckIcon /> Found <strong>{verified.displayName}</strong> · host ID <code>{verified.hostId.slice(0, 8)}</code></p>}
       {error && <p className="form-error">{error}</p>}
       {failure?.state === 'cant-reach' && <>
-        <p className="form-error">Can't reach {failure.address}.</p>
-        <p>On that machine, add this page's origin to config.json, then restart Homebase:</p>
+        <p className="form-error">Can’t reach {failure.address}.</p>
+        <p>On that machine, add this page’s origin to config.json, then restart Homebase:</p>
         <div className="origin-entry">
           <code>{snippet}</code>
           {typeof navigator.clipboard?.writeText === 'function' &&
@@ -488,16 +489,17 @@ export function FleetPage() {
   const summary = checking ? `Checking ${total} ${total === 1 ? 'machine' : 'machines'}…`
     : attention ? `${attention} of ${total} ${attention === 1 ? 'needs' : 'need'} attention`
     : total === 1 ? '1 machine OK' : `All ${total} machines OK`;
+  useStatusFavicon(summaryLevel);
+  useEffect(() => {
+    document.title = `${attention ? `(${attention}) ` : ''}Fleet · Homebase`;
+  }, [attention]);
 
   return <main className="fleet">
     <header className="fleet-header">
-      <div>
-        <h1>Homebase <span>·</span> Fleet</h1>
-        <p className="fleet-summary" aria-live="polite" data-level={summaryLevel}>
-          {summaryLevel === 'ok' && <span className="state-dot" aria-hidden="true" />}
-          {summary}
-        </p>
-      </div>
+      <a className="brand" href="/" title="This machine’s dashboard">
+        <span className="brand-symbol"><LogoMark level={summaryLevel} size={19} /></span>
+        <span className="brand-word">homebase<span className={`brand-period level-${summaryLevel}`}>.</span></span>
+      </a>
       <div className="header-actions">
         {!local && machines.length > 0 && <button className="text-button" aria-pressed={editing}
           onClick={() => setEditing(value => !value)}>{editing ? 'Done' : 'Edit'}</button>}
@@ -517,6 +519,13 @@ export function FleetPage() {
         <span className="sr-only" aria-live="polite">{refreshing ? 'Refreshing' : ''}</span>
       </div>
     </header>
+    <div className="page-heading">
+      <h1>Fleet</h1>
+      <p className="fleet-summary" aria-live="polite" data-level={summaryLevel}>
+        {summaryLevel === 'ok' && <span className="state-dot" aria-hidden="true" />}
+        {summary}
+      </p>
+    </div>
     {local && <p className="local-note">Open the fleet page through your tailnet address to see other machines.</p>}
     <div className="cards" ref={cardsRef}>
       <FleetCard key={selfKey} machineKey={selfKey} address={null} hostId={selfHostId}
@@ -545,7 +554,7 @@ export function FleetPage() {
       })}
     </div>
     {!local && machines.length === 0 && !adding &&
-      <p className="local-note">Add your other machines by their tailnet address. Each one needs this page's origin, <code>{location.origin}</code>, in its access.allowedOrigins.</p>}
+      <p className="local-note">Add your other machines by their tailnet address. Each one needs this page’s origin, <code>{location.origin}</code>, in its access.allowedOrigins.</p>}
     {!local && (adding
       ? <AddMachineForm onClose={closeAddForm} onSave={machine => {
         if (machine.address === normalizeAddress(location.host) || machine.hostId === selfHostId) throw new Error('Already added');
@@ -553,7 +562,8 @@ export function FleetPage() {
         focusTarget.current = {kind: 'added-card'};
         setAdding(false);
       }} />
-      : <button className="button add-machine" ref={addButtonRef} onClick={() => setAdding(true)}>+ Add machine</button>)}
-    <a className="dashboard-link" href="/">This machine's dashboard</a>
+      : <button className="button add-machine" ref={addButtonRef} onClick={() => setAdding(true)}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+        strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>Add machine</button>)}
+    <a className="dashboard-link" href="/">This machine’s dashboard</a>
   </main>;
 }

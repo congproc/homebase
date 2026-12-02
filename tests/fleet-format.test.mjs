@@ -5,12 +5,12 @@ import {ago, when} from '../src/fleet/format.mjs';
 test('ago rounds minutes, hours and days and keeps the unit boundaries', () => {
   const now = 2_000_000_000_000;
   const minutesAgo = minutes => ago(now - minutes * 60_000, now);
-  assert.equal(minutesAgo(-5), '1 min ago');
-  assert.equal(minutesAgo(1.5), '2 min ago');
-  assert.equal(minutesAgo(59), '59 min ago');
-  assert.equal(minutesAgo(60), '1 h ago');
-  assert.equal(minutesAgo(1439), '24 h ago');
-  assert.equal(minutesAgo(1440), '1 d ago');
+  assert.equal(minutesAgo(-5), '1m ago');
+  assert.equal(minutesAgo(1.5), '2m ago');
+  assert.equal(minutesAgo(59), '59m ago');
+  assert.equal(minutesAgo(60), '1h ago');
+  assert.equal(minutesAgo(1439), '24h ago');
+  assert.equal(minutesAgo(1440), '1d ago');
 });
 
 test('when includes the calendar date only for readings from other days', () => {
