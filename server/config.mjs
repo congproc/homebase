@@ -40,9 +40,11 @@ if (file.energy?.tapo && !energy.tapo) console.error('Homebase: ignoring energy.
 
 const rawAi = file.aiLimits && typeof file.aiLimits === 'object' ? file.aiLimits : {};
 const aiWarnAt = Array.isArray(rawAi.warnAt) && rawAi.warnAt.length === 2 && rawAi.warnAt.every(n => typeof n === 'number' && n > 0 && n <= 100) && rawAi.warnAt[0] < rawAi.warnAt[1] ? [rawAi.warnAt[0], rawAi.warnAt[1]] : [80, 95];
+const displayName = typeof file.displayName === 'string' ? file.displayName.trim() : '';
 
 export const config = Object.freeze({
   port,
+  displayName: displayName && displayName.length <= 64 ? displayName : undefined,
   configPath: CONFIG_PATH.startsWith(home + '/') ? '~' + CONFIG_PATH.slice(home.length) : CONFIG_PATH,
   tailscale: {origin: process.env.HOMEBASE_TAILSCALE_ORIGIN || file.tailscale?.origin || undefined, login: process.env.HOMEBASE_TAILSCALE_LOGIN || file.tailscale?.login || undefined},
   services,
