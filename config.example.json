@@ -10,7 +10,8 @@
     "roles": {
       "viewer@example.com": "viewer",
       "operator@example.com": "operator"
-    }
+    },
+    "allowedOrigins": []
   },
   "tailscale": {
     "socket": null

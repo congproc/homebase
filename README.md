@@ -135,6 +135,8 @@ Optional sections (leave them out if they don't apply):
 
 `tailscale.socket` defaults to `$XDG_RUNTIME_DIR/homebase/serve.sock` (using `/run/user/<uid>` when `XDG_RUNTIME_DIR` is unset), with `~/.local/state/homebase/serve.sock` as the fallback. A custom path must be absolute and at most 100 bytes.
 
+- **`access.allowedOrigins`** defaults to `[]`. On each host the fleet page reads, list the exact HTTPS origin of the dashboard serving the fleet page, including any non-default port. Entries must omit wildcards, paths, and trailing slashes.
+
 After editing, restart with `systemctl --user restart homebase`. The `HOMEBASE_PORT`, `HOMEBASE_TAILSCALE_ORIGIN`, `HOMEBASE_TAILSCALE_LOGIN`, and `HOMEBASE_SERVE_SOCKET` environment variables override the file.
 
 Traffic is opt-in: each site writes one JSON object per request (`t` ISO time, `ip`, `ua`, `m`, `p`, `s` status, `b` bytes, `src` `local|tailnet|funnel`, optional 12-hex `sid` session hash — never cookies or passwords) and re-reads the control file for sign-outs and IP blocks.
@@ -143,6 +145,7 @@ Traffic is opt-in: each site writes one JSON object per request (`t` ISO time, `
 
 - **Local access.** TCP binds to `127.0.0.1` and resolves each peer's Unix UID via `/proc/net/tcp*`. Only the non-root service account gets owner access. TCP rejects Tailscale identity headers.
 - **Tailnet access** uses a private `0600` socket in a `0700` directory. Homebase checks the `X-Forwarded-Host` that Serve sets against the configured `*.ts.net` host and port. `tailscale.login` has the `owner` role. Add Tailscale logins to `access.roles` to grant `viewer` (read-only), `operator` (routine controls), or `owner` (including destructive actions). Unlisted logins are denied.
+- **Fleet page reads.** `access.allowedOrigins` allows cross-origin GET requests and their preflights for `/api/v1/identity` and `/api/v1/summary` from exact HTTPS origins only. Tailnet login and role checks still apply.
 - **Mutations** require a per-process token, a JSON body, and a matching `Origin` when present. The v1 API also requires the target `hostId` on POSTs. Commands are allowlisted and run with argument arrays. Docker, tmux, agent and service actions are bound to the current inventory.
 - **Audit log.** Homebase records POST outcomes and access or role denials in `~/.local/state/homebase/audit.jsonl` (`0600`). It rotates at 1 MiB (1,048,576 bytes) and keeps one archive, `audit.jsonl.1`. Unauthenticated denials are rate-limited and summarized.
 - **Deleting files** (Storage → Disk usage) runs as the dashboard account, never as root. Each delete is checked again on the server right before acting and refused for filesystem roots, your home folder, mountpoints (or folders with something mounted inside), Homebase's own files, protected categories (keys, databases, the OS, installed software), package-owned paths, paths through a symlink, files open in your programs, and anything that changed since you confirmed. Items go to the desktop trash by default; permanent deletes, emptying from the trash and anything over 1 GB / 1,000 files (counted over the whole batch when several are selected) need the account password (same lockout as restart/power off). In a batch each item is checked and reported on its own; any that can't be deleted are left alone.
