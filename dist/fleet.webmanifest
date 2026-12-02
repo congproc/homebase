@@ -22,7 +22,7 @@
   "background_color": "#0d0e10",
   "display": "standalone",
   "short_name": "Fleet",
-  "description": "Your home server command center.",
+  "description": "All your Homebase machines at a glance.",
   "start_url": "/fleet",
   "scope": "/"
 }
