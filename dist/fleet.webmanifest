@@ -21,7 +21,7 @@
   "theme_color": "#0d0e10",
   "background_color": "#0d0e10",
   "display": "standalone",
-  "short_name": "Homebase Fleet",
+  "short_name": "Fleet",
   "description": "Your home server command center.",
   "start_url": "/fleet",
   "scope": "/"
