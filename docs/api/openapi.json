@@ -1,0 +1,1898 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Homebase Agent API",
+    "version": "1",
+    "description": "Versioned HTTP JSON contract for the Homebase 2.0 Linux home-server agent. All endpoints except the unenveloped bootstrap endpoint GET /api/v1/identity return either Envelope or ErrorEnvelope. Mutating POST endpoints require X-Server-Token, X-Homebase-Host, Content-Type: application/json, and a request body of at most 32768 bytes."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8787",
+      "description": "Local Homebase agent"
+    }
+  ],
+  "tags": [
+    {
+      "name": "bootstrap",
+      "description": "Host identity and capability discovery"
+    },
+    {
+      "name": "monitoring",
+      "description": "System status, telemetry, alerts, traffic, and AI usage limits"
+    },
+    {
+      "name": "power",
+      "description": "Sleep settings, power profiles, and energy monitoring"
+    },
+    {
+      "name": "storage",
+      "description": "Filesystem usage scans, cleanup, browsing, and deletion"
+    },
+    {
+      "name": "control",
+      "description": "Service, container, tmux, agent, desktop, machine, and update actions"
+    }
+  ],
+  "paths": {
+    "/api/v1/identity": {
+      "get": {
+        "operationId": "getIdentity",
+        "summary": "Get host bootstrap identity",
+        "description": "Returns the unenveloped bootstrap document identifying this Homebase agent, its persistent hostId, protocol compatibility, platform, enabled capabilities, and any identity warnings. Clients should verify hostId before trusting a saved endpoint.",
+        "tags": ["bootstrap"],
+        "x-homebase-role": "viewer",
+        "responses": {
+          "200": {
+            "description": "Bootstrap host identity document (not wrapped in Envelope).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Identity"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/capabilities": {
+      "get": {
+        "operationId": "getCapabilities",
+        "summary": "Get resolved feature flags and API capabilities",
+        "description": "Returns resolved optional feature states (detected and forced overrides) together with the list of enabled API capability domains.",
+        "tags": ["bootstrap"],
+        "x-homebase-role": "viewer",
+        "responses": {
+          "200": {
+            "description": "Enveloped capabilities payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilitiesEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/status": {
+      "get": {
+        "operationId": "getStatus",
+        "summary": "Get full system status snapshot",
+        "description": "Returns the latest host telemetry snapshot augmented with space pressure, AI limit summaries, the per-process X-Server-Token value, agent version, update availability, and unread alert count.",
+        "tags": ["monitoring"],
+        "x-homebase-role": "viewer",
+        "responses": {
+          "200": {
+            "description": "Enveloped system status payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/power": {
+      "get": {
+        "operationId": "getPower",
+        "summary": "Get sleep and power management state",
+        "description": "Versioned mirror of GET /api/power.",
+        "tags": ["power"],
+        "x-homebase-role": "viewer",
+        "responses": {
+          "200": {
+            "description": "Enveloped power state payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "updatePower",
+        "summary": "Update sleep and power management settings",
+        "description": "Versioned mirror of POST /api/power.",
+        "tags": ["power"],
+        "x-homebase-role": "operator",
+        "security": [
+          {
+            "ServerToken": [],
+            "HomebaseHost": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ServerTokenHeader"
+          },
+          {
+            "$ref": "#/components/parameters/HomebaseHostHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "Power and sleep settings JSON payload (application/json, maximum 32768 bytes).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpaqueObject"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Enveloped updated power settings payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/WrongHost"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/energy": {
+      "get": {
+        "operationId": "getEnergy",
+        "summary": "Get energy consumption and cost telemetry",
+        "description": "Versioned mirror of GET /api/energy.",
+        "tags": ["power"],
+        "x-homebase-role": "viewer",
+        "responses": {
+          "200": {
+            "description": "Enveloped energy payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/profile": {
+      "get": {
+        "operationId": "getProfile",
+        "summary": "Get CPU/GPU power profile state",
+        "description": "Versioned mirror of GET /api/profile.",
+        "tags": ["power"],
+        "x-homebase-role": "viewer",
+        "responses": {
+          "200": {
+            "description": "Enveloped power profile payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "updateProfile",
+        "summary": "Update CPU/GPU power profile settings",
+        "description": "Versioned mirror of POST /api/profile.",
+        "tags": ["power"],
+        "x-homebase-role": "operator",
+        "security": [
+          {
+            "ServerToken": [],
+            "HomebaseHost": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ServerTokenHeader"
+          },
+          {
+            "$ref": "#/components/parameters/HomebaseHostHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "Power profile settings JSON payload (application/json, maximum 32768 bytes).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpaqueObject"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Enveloped updated power profile payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/WrongHost"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/advisor": {
+      "get": {
+        "operationId": "getAdvisor",
+        "summary": "Get host optimization recommendations",
+        "description": "Versioned mirror of GET /api/advisor.",
+        "tags": ["monitoring"],
+        "x-homebase-role": "viewer",
+        "responses": {
+          "200": {
+            "description": "Enveloped advisor payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/desktop": {
+      "get": {
+        "operationId": "getDesktop",
+        "summary": "Get local desktop session state",
+        "description": "Versioned mirror of GET /api/desktop.",
+        "tags": ["control"],
+        "x-homebase-role": "viewer",
+        "responses": {
+          "200": {
+            "description": "Enveloped desktop state payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/machine": {
+      "get": {
+        "operationId": "getMachine",
+        "summary": "Get machine reboot/poweroff capability and lockout status",
+        "description": "Versioned mirror of GET /api/machine.",
+        "tags": ["control"],
+        "x-homebase-role": "viewer",
+        "responses": {
+          "200": {
+            "description": "Enveloped machine control metadata payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "runMachineAction",
+        "summary": "Trigger a password-confirmed host reboot or power off",
+        "description": "Versioned mirror of POST /api/machine. Requires owner role and server account password verification.",
+        "tags": ["control"],
+        "x-homebase-role": "owner",
+        "security": [
+          {
+            "ServerToken": [],
+            "HomebaseHost": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ServerTokenHeader"
+          },
+          {
+            "$ref": "#/components/parameters/HomebaseHostHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "Machine action request JSON payload (application/json, maximum 32768 bytes).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MachinePostBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Enveloped machine action result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/WrongHost"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/update": {
+      "get": {
+        "operationId": "getUpdate",
+        "summary": "Get Homebase self-update status",
+        "description": "Versioned mirror of GET /api/update.",
+        "tags": ["control"],
+        "x-homebase-role": "viewer",
+        "responses": {
+          "200": {
+            "description": "Enveloped update status payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "runUpdateAction",
+        "summary": "Check for or apply a Homebase update",
+        "description": "Versioned mirror of POST /api/update. Required role depends on body.action: check requires operator; apply requires owner.",
+        "tags": ["control"],
+        "x-homebase-role": "owner",
+        "x-homebase-role-by-action": {
+          "check": "operator",
+          "apply": "owner"
+        },
+        "security": [
+          {
+            "ServerToken": [],
+            "HomebaseHost": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ServerTokenHeader"
+          },
+          {
+            "$ref": "#/components/parameters/HomebaseHostHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "Update action JSON payload (application/json, maximum 32768 bytes).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePostBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Enveloped update status or job payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/WrongHost"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/alerts": {
+      "get": {
+        "operationId": "getAlerts",
+        "summary": "Get alerts and alert rule configuration",
+        "description": "Versioned mirror of GET /api/alerts.",
+        "tags": ["monitoring"],
+        "x-homebase-role": "viewer",
+        "responses": {
+          "200": {
+            "description": "Enveloped alerts payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "updateAlerts",
+        "summary": "Acknowledge alerts or update alert settings",
+        "description": "Versioned mirror of POST /api/alerts.",
+        "tags": ["monitoring"],
+        "x-homebase-role": "operator",
+        "security": [
+          {
+            "ServerToken": [],
+            "HomebaseHost": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ServerTokenHeader"
+          },
+          {
+            "$ref": "#/components/parameters/HomebaseHostHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "Alert update JSON payload (application/json, maximum 32768 bytes).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpaqueObject"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Enveloped updated alerts payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/WrongHost"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/traffic": {
+      "get": {
+        "operationId": "getTraffic",
+        "summary": "Get web and Tailscale traffic analytics",
+        "description": "Versioned mirror of GET /api/traffic.",
+        "tags": ["monitoring"],
+        "x-homebase-role": "viewer",
+        "parameters": [
+          {
+            "name": "site",
+            "in": "query",
+            "required": false,
+            "description": "Configured site identifier to filter traffic metrics.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "range",
+            "in": "query",
+            "required": false,
+            "description": "Aggregation window for traffic history.",
+            "schema": {
+              "type": "string",
+              "enum": ["24h", "7d", "30d"]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Enveloped traffic payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/traffic/control": {
+      "post": {
+        "operationId": "updateTrafficControl",
+        "summary": "Revoke sessions or block/unblock IP addresses",
+        "description": "Versioned mirror of POST /api/traffic/control.",
+        "tags": ["monitoring"],
+        "x-homebase-role": "operator",
+        "security": [
+          {
+            "ServerToken": [],
+            "HomebaseHost": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ServerTokenHeader"
+          },
+          {
+            "$ref": "#/components/parameters/HomebaseHostHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "Traffic access control JSON payload (application/json, maximum 32768 bytes).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpaqueObject"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Enveloped updated traffic access control state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/WrongHost"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/ai/limits": {
+      "get": {
+        "operationId": "getAiLimits",
+        "summary": "Get AI coding agent usage limits and burn-rate forecasts",
+        "description": "Versioned mirror of GET /api/ai/limits.",
+        "tags": ["monitoring"],
+        "x-homebase-role": "viewer",
+        "parameters": [
+          {
+            "name": "refresh",
+            "in": "query",
+            "required": false,
+            "description": "Pass \"1\" to bypass cache and trigger an immediate refresh (subject to cooldown).",
+            "schema": {
+              "type": "string",
+              "enum": ["0", "1"]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Enveloped AI usage limits payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/storage": {
+      "get": {
+        "operationId": "getStorage",
+        "summary": "List mounted filesystems, scan metadata, and space pressure",
+        "description": "Versioned mirror of GET /api/storage.",
+        "tags": ["storage"],
+        "x-homebase-role": "viewer",
+        "responses": {
+          "200": {
+            "description": "Enveloped storage mounts summary payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "runStorageAction",
+        "summary": "Run a storage scan, cleanup, deletion, or trash operation",
+        "description": "Versioned mirror of POST /api/storage. Required role depends on body.action: scan and cancel require operator; cleanup, delete-prepare, delete, delete-prepare-many, delete-many, trash-restore, and trash-purge require owner.",
+        "tags": ["storage"],
+        "x-homebase-role": "owner",
+        "x-homebase-role-by-action": {
+          "scan": "operator",
+          "cancel": "operator",
+          "cleanup": "owner",
+          "delete-prepare": "owner",
+          "delete": "owner",
+          "delete-prepare-many": "owner",
+          "delete-many": "owner",
+          "trash-restore": "owner",
+          "trash-purge": "owner"
+        },
+        "security": [
+          {
+            "ServerToken": [],
+            "HomebaseHost": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ServerTokenHeader"
+          },
+          {
+            "$ref": "#/components/parameters/HomebaseHostHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "Storage action JSON payload (application/json, maximum 32768 bytes).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoragePostBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Enveloped storage action result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/WrongHost"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/storage/trash": {
+      "get": {
+        "operationId": "getStorageTrash",
+        "summary": "List items currently in Homebase trash",
+        "description": "Versioned mirror of GET /api/storage/trash.",
+        "tags": ["storage"],
+        "x-homebase-role": "operator",
+        "responses": {
+          "200": {
+            "description": "Enveloped trash listing payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/storage/cleanup": {
+      "get": {
+        "operationId": "getStorageCleanup",
+        "summary": "Get cleanup tools, deletion candidates, growth hotspots, and deleted-open files",
+        "description": "Versioned mirror of GET /api/storage/cleanup.",
+        "tags": ["storage"],
+        "x-homebase-role": "operator",
+        "parameters": [
+          {
+            "name": "mount",
+            "in": "query",
+            "required": true,
+            "description": "Target filesystem mountpoint (for example, /).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "refresh",
+            "in": "query",
+            "required": false,
+            "description": "Pass \"1\" to re-measure cleanup tool reclaimable space.",
+            "schema": {
+              "type": "string",
+              "enum": ["0", "1"]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Enveloped storage cleanup payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/storage/item": {
+      "get": {
+        "operationId": "getStorageItem",
+        "summary": "Inspect a scanned file or directory on a mount",
+        "description": "Versioned mirror of GET /api/storage/item.",
+        "tags": ["storage"],
+        "x-homebase-role": "operator",
+        "parameters": [
+          {
+            "name": "mount",
+            "in": "query",
+            "required": true,
+            "description": "Target filesystem mountpoint.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "description": "Relative path within the mountpoint (defaults to /).",
+            "schema": {
+              "type": "string",
+              "default": "/"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Enveloped storage item details payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/storage/tree": {
+      "get": {
+        "operationId": "getStorageTree",
+        "summary": "Browse scanned directory usage tree for a mount",
+        "description": "Versioned mirror of GET /api/storage/tree.",
+        "tags": ["storage"],
+        "x-homebase-role": "operator",
+        "parameters": [
+          {
+            "name": "mount",
+            "in": "query",
+            "required": true,
+            "description": "Target filesystem mountpoint.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "description": "Relative directory path within the mountpoint (defaults to /).",
+            "schema": {
+              "type": "string",
+              "default": "/"
+            }
+          },
+          {
+            "name": "depth",
+            "in": "query",
+            "required": false,
+            "description": "Subtree depth to return (clamped to 1..3, defaults to 2).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3,
+              "default": 2
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Enveloped storage tree payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/action": {
+      "post": {
+        "operationId": "runAction",
+        "summary": "Execute a service, agent, docker, tmux, or desktop action",
+        "description": "Versioned mirror of POST /api/action covering desktop, service, agent, docker, and tmux operations.",
+        "tags": ["control"],
+        "x-homebase-role": "operator",
+        "security": [
+          {
+            "ServerToken": [],
+            "HomebaseHost": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ServerTokenHeader"
+          },
+          {
+            "$ref": "#/components/parameters/HomebaseHostHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "Action command JSON payload containing kind, action, and optional id/pid (application/json, maximum 32768 bytes).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpaqueObject"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Enveloped action result payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/WrongHost"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ServerToken": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Server-Token",
+        "description": "Per-process random hex token obtained from GET /api/v1/status (data.token). Required on every v1 POST."
+      },
+      "HomebaseHost": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Homebase-Host",
+        "description": "Target host UUIDv4 matching the agent's identity.hostId. Required on every v1 POST; mismatch returns 409 wrong_host."
+      }
+    },
+    "parameters": {
+      "ServerTokenHeader": {
+        "name": "X-Server-Token",
+        "in": "header",
+        "required": true,
+        "description": "Per-process random hex token obtained from GET /api/v1/status (data.token).",
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "HomebaseHostHeader": {
+        "name": "X-Homebase-Host",
+        "in": "header",
+        "required": true,
+        "description": "Target host UUIDv4. Must equal the responding agent's hostId; mismatch returns 409 with error.code = wrong_host.",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Invalid request JSON, unsupported action, or rejected operation.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "Authentication missing or invalid.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Access denied by host/origin/user checks, invalid X-Server-Token, or insufficient role.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "Unknown endpoint or resource.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "WrongHost": {
+        "description": "X-Homebase-Host header does not match this agent's hostId (error.code = wrong_host).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "TooLarge": {
+        "description": "Request body exceeds the 32768-byte limit (error.code = too_large).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "UnsupportedMediaType": {
+        "description": "Request Content-Type is not application/json (error.code = unsupported_media_type).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "InternalError": {
+        "description": "Unexpected server error (error.code = internal).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Envelope": {
+        "type": "object",
+        "description": "Standard v1 success response envelope.",
+        "required": ["protocol", "hostId", "agentVersion", "generatedAt", "data"],
+        "properties": {
+          "protocol": {
+            "type": "integer",
+            "const": 1,
+            "description": "Homebase agent API protocol version."
+          },
+          "hostId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Persistent UUIDv4 identifier of the responding host."
+          },
+          "agentVersion": {
+            "type": "string",
+            "description": "Semantic version of the running Homebase agent."
+          },
+          "generatedAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix timestamp in milliseconds when the response was generated."
+          },
+          "data": {
+            "description": "Endpoint-specific response payload."
+          }
+        }
+      },
+      "ErrorCode": {
+        "type": "string",
+        "description": "Stable machine-readable v1 error code.",
+        "enum": [
+          "unauthorized",
+          "forbidden",
+          "not_found",
+          "bad_request",
+          "wrong_host",
+          "unsupported_media_type",
+          "too_large",
+          "internal"
+        ]
+      },
+      "ErrorEnvelope": {
+        "type": "object",
+        "description": "Standard v1 error response envelope.",
+        "required": ["protocol", "hostId", "error"],
+        "properties": {
+          "protocol": {
+            "type": "integer",
+            "const": 1,
+            "description": "Homebase agent API protocol version."
+          },
+          "hostId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Persistent UUIDv4 identifier of the responding host."
+          },
+          "error": {
+            "type": "object",
+            "required": ["code", "message"],
+            "properties": {
+              "code": {
+                "$ref": "#/components/schemas/ErrorCode"
+              },
+              "message": {
+                "type": "string",
+                "description": "Human-readable error description."
+              }
+            }
+          }
+        }
+      },
+      "Identity": {
+        "type": "object",
+        "description": "Unenveloped bootstrap document returned by GET /api/v1/identity.",
+        "required": [
+          "hostId",
+          "displayName",
+          "agentVersion",
+          "protocol",
+          "platform",
+          "capabilities",
+          "warnings",
+          "time"
+        ],
+        "properties": {
+          "hostId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Persistent UUIDv4 identifier of this host."
+          },
+          "displayName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Configured display name or OS hostname fallback."
+          },
+          "agentVersion": {
+            "type": "string",
+            "description": "Semantic version of the running Homebase agent."
+          },
+          "protocol": {
+            "type": "object",
+            "required": ["version", "min"],
+            "properties": {
+              "version": {
+                "type": "integer",
+                "const": 1,
+                "description": "Highest supported protocol version."
+              },
+              "min": {
+                "type": "integer",
+                "const": 1,
+                "description": "Minimum supported protocol version."
+              }
+            }
+          },
+          "platform": {
+            "type": "string",
+            "description": "Operating system type and kernel release string."
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "List of enabled API capability identifiers advertised by this agent."
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Identity integrity warnings (for example, machine-changed or regenerated)."
+          },
+          "time": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Current agent Unix timestamp in milliseconds."
+          }
+        }
+      },
+      "FeatureState": {
+        "type": "object",
+        "description": "Detection and configuration override state for an optional dashboard feature.",
+        "required": ["on", "detected", "forced", "reason"],
+        "properties": {
+          "on": {
+            "type": "boolean",
+            "description": "Effective enabled state after applying config overrides."
+          },
+          "detected": {
+            "type": "boolean",
+            "description": "Whether the underlying tool, hardware, or configuration was auto-detected."
+          },
+          "forced": {
+            "type": "boolean",
+            "description": "Whether config.features explicitly overrode auto-detection."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Human-readable detection explanation."
+          }
+        }
+      },
+      "FeaturesMap": {
+        "type": "object",
+        "description": "Resolved state for each optional Homebase feature.",
+        "required": ["docker", "tmux", "ai", "traffic", "energy", "gpu"],
+        "properties": {
+          "docker": {
+            "$ref": "#/components/schemas/FeatureState"
+          },
+          "tmux": {
+            "$ref": "#/components/schemas/FeatureState"
+          },
+          "ai": {
+            "$ref": "#/components/schemas/FeatureState"
+          },
+          "traffic": {
+            "$ref": "#/components/schemas/FeatureState"
+          },
+          "energy": {
+            "$ref": "#/components/schemas/FeatureState"
+          },
+          "gpu": {
+            "$ref": "#/components/schemas/FeatureState"
+          }
+        }
+      },
+      "ApiCapability": {
+        "type": "string",
+        "description": "API capability domain identifier.",
+        "enum": [
+          "status",
+          "metrics",
+          "storage",
+          "services",
+          "ai",
+          "power",
+          "energy",
+          "events",
+          "actions",
+          "traffic",
+          "alerts",
+          "update"
+        ]
+      },
+      "CapabilitiesData": {
+        "type": "object",
+        "description": "Payload returned in Envelope.data by GET /api/v1/capabilities.",
+        "required": ["features", "api"],
+        "properties": {
+          "features": {
+            "$ref": "#/components/schemas/FeaturesMap"
+          },
+          "api": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApiCapability"
+            },
+            "description": "Subset of API capability domains enabled on this host."
+          }
+        }
+      },
+      "CapabilitiesEnvelope": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Envelope"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/CapabilitiesData"
+              }
+            }
+          }
+        ]
+      },
+      "StatusData": {
+        "type": "object",
+        "description": "Top-level keys of the GET /api/v1/status payload (snapshot keys from collect() plus fields appended by sendStatus()).",
+        "required": [
+          "at",
+          "sleep",
+          "hostname",
+          "user",
+          "platform",
+          "cores",
+          "cpu",
+          "memory",
+          "disk",
+          "uptime",
+          "load",
+          "network",
+          "history",
+          "interfaces",
+          "containers",
+          "sessions",
+          "agents",
+          "models",
+          "ollamaOnline",
+          "processes",
+          "gpu",
+          "disks",
+          "energy",
+          "events",
+          "features",
+          "space",
+          "aiLimits",
+          "token",
+          "version",
+          "updateAvailable",
+          "alertsUnread"
+        ],
+        "properties": {
+          "at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix timestamp in milliseconds when the snapshot was collected."
+          },
+          "sleep": {
+            "type": "object",
+            "description": "Awake vs. suspended time breakdown and recent suspend periods."
+          },
+          "hostname": {
+            "type": "string",
+            "description": "Host OS hostname."
+          },
+          "user": {
+            "type": "string",
+            "description": "OS user running the Homebase agent."
+          },
+          "platform": {
+            "type": "string",
+            "description": "OS type and kernel release string."
+          },
+          "cpuModel": {
+            "type": "string",
+            "description": "CPU model name from os.cpus()[0] when available."
+          },
+          "cores": {
+            "type": "integer",
+            "description": "Number of logical CPU cores."
+          },
+          "cpu": {
+            "type": "number",
+            "description": "Aggregate CPU usage percentage."
+          },
+          "memory": {
+            "type": "object",
+            "description": "RAM usage summary ({used, total, percent})."
+          },
+          "disk": {
+            "type": ["object", "null"],
+            "description": "Root filesystem usage summary ({total, used, percent}) or null if statfs failed."
+          },
+          "uptime": {
+            "type": "number",
+            "description": "System uptime in seconds."
+          },
+          "load": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "description": "1-, 5-, and 15-minute load averages."
+          },
+          "network": {
+            "type": "object",
+            "description": "Latest telemetry sample including rx/tx byte counters and download/upload throughput."
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "Rolling 15-minute telemetry history (up to 180 samples)."
+          },
+          "interfaces": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "Non-internal IPv4 network interfaces ({name, address})."
+          },
+          "containers": {
+            "type": "object",
+            "description": "Docker availability and container list ({available, error, items})."
+          },
+          "sessions": {
+            "type": "object",
+            "description": "tmux availability and session list ({available, error, items})."
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "Installed AI CLI agents and their running processes."
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "Currently loaded Ollama models."
+          },
+          "ollamaOnline": {
+            "type": "boolean",
+            "description": "Whether the local Ollama daemon responded."
+          },
+          "processes": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "Top CPU-consuming processes (up to 12)."
+          },
+          "gpu": {
+            "type": "object",
+            "description": "GPU availability and per-device telemetry."
+          },
+          "disks": {
+            "type": "object",
+            "description": "Physical disk/SMART health summary and setupCommand."
+          },
+          "energy": {
+            "type": "object",
+            "description": "Live smart-plug energy reading and configuration state."
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "Recent agent activity log entries (up to 30)."
+          },
+          "features": {
+            "$ref": "#/components/schemas/FeaturesMap",
+            "description": "Resolved optional feature detection and override flags."
+          },
+          "space": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "Per-mount storage space pressure summaries."
+          },
+          "aiLimits": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "Compact per-agent AI usage limit summaries."
+          },
+          "token": {
+            "type": "string",
+            "description": "Per-process hex token required in the X-Server-Token header for v1 POST requests."
+          },
+          "version": {
+            "type": "string",
+            "description": "Running Homebase agent version."
+          },
+          "updateAvailable": {
+            "type": "boolean",
+            "description": "Whether a newer verified Homebase release is available."
+          },
+          "alertsUnread": {
+            "type": "integer",
+            "description": "Count of unread alerts."
+          }
+        }
+      },
+      "StatusEnvelope": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Envelope"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/StatusData"
+              }
+            }
+          }
+        ]
+      },
+      "OpaqueObject": {
+        "type": "object",
+        "description": "Endpoint-specific JSON object payload."
+      },
+      "MachinePostBody": {
+        "type": "object",
+        "description": "Password-confirmed machine power action request.",
+        "required": ["action", "password"],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["reboot", "poweroff"]
+          },
+          "password": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        }
+      },
+      "UpdatePostBody": {
+        "type": "object",
+        "description": "Homebase update action request.",
+        "required": ["action"],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["check", "apply"]
+          }
+        }
+      },
+      "StoragePostBody": {
+        "type": "object",
+        "description": "Storage action request. Additional fields depend on the selected action.",
+        "required": ["action"],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "scan",
+              "cancel",
+              "cleanup",
+              "delete-prepare",
+              "delete",
+              "delete-prepare-many",
+              "delete-many",
+              "trash-restore",
+              "trash-purge"
+            ]
+          }
+        }
+      }
+    }
+  }
+}
