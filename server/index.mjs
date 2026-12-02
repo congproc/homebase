@@ -3,7 +3,7 @@ import {createV1Router, errorEnvelope, V1_POST} from './api-v1.mjs';
 import {createAudit} from './audit.mjs';
 import {authorize} from './authz.mjs';
 import {config, ROOT} from './config.mjs';
-import {corsHeaders, fleetConnectSrc} from './cors.mjs';
+import {corsHeaders, fleetConnectSrc, FLEET_READ_PATHS} from './cors.mjs';
 import {loadIdentity} from './identity.mjs';
 import {prepareServeSocket, listenServeSocket} from './serve-socket.mjs';
 import {getPowerState, savePowerSettings} from './services.mjs';
@@ -297,7 +297,7 @@ const v1 = createV1Router({
   legacyGet: (pathname, url) => GET_ROUTES[pathname](url),
   statusObject: async () => (await getStatusEntry()).data,
   summary: async () => {
-    if (!snapshot) await collect();
+    if (!snapshot || Date.now() - snapshot.at > 15_000) await collect();
     const {uptime, cpu, memory: {percent, used, total}, disk} = snapshot;
     return {
       displayName: identity?.displayName ?? HOSTNAME,
@@ -340,7 +340,7 @@ async function handle(req, res, transport) {
     actor = access.actor;
     if (preflight) return res.writeHead(204, SECURITY_HEADERS).end();
     if (pathname === '/api' || pathname.startsWith('/api/')) {
-      await markViewed();
+      if (!((method === 'GET' || method === 'OPTIONS') && FLEET_READ_PATHS.includes(pathname))) await markViewed();
       if (isV1) {
         const {status, body} = await v1.handle({method, pathname, url, headers: req.headers, readBody: readRequestBody, actor});
         return reply(status, body);
@@ -375,7 +375,7 @@ async function handle(req, res, transport) {
     reply(500, isV1 ? errorEnvelope(v1Host, 'internal', message) : {error: message});
   } finally {
     const status = res.statusCode;
-    if (!preflight && (method === 'POST' || status === 403)) {
+    if (!(preflight && res.statusCode === 204) && (method === 'POST' || status === 403)) {
       audit.record({
         actor: actor ? actor.login ?? 'local' : 'unknown', role: actor?.role ?? null,
         attemptedLogin, transport, method, path: pathname, payload,

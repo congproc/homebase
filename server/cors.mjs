@@ -39,10 +39,11 @@ export function corsHeaders({method, pathname, origin, allowedOrigins}) {
 export function fleetConnectSrc({remoteOrigin, transport}) {
   const self = "'self'";
   if (transport !== 'serve' || typeof remoteOrigin !== 'string') return self;
-  const hostname = URL.parse(remoteOrigin)?.hostname;
-  if (!hostname?.endsWith('.ts.net')) return self;
-  const tailnet = hostname.slice(hostname.indexOf('.') + 1);
-  // Only interpolate hostname characters into the CSP source.
-  if (!/^[a-z0-9.-]+$/.test(tailnet)) return self;
+  const url = URL.parse(remoteOrigin);
+  if (!url || url.protocol !== 'https:' || url.origin !== remoteOrigin) return self;
+  const labels = url.hostname.split('.');
+  if (labels.length < 4 || labels.at(-2) !== 'ts' || labels.at(-1) !== 'net') return self;
+  if (!labels.every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) return self;
+  const tailnet = labels.slice(1).join('.');
   return `${self} https://*.${tailnet}:*`;
 }

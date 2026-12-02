@@ -2,6 +2,8 @@
 
 The machine-readable contract lives in [openapi.json](./openapi.json) (`openapi: "3.1.0"`, `info.version: "1"`).
 
+Over Tailscale Serve, `/api/v1/identity` and `/api/v1/summary` are readable cross-origin (GET only, no credentials) from origins in `access.allowedOrigins`.
+
 ## Versioning Policy
 
 - **Path versioning:** The Homebase 2.0 agent API is served under `/api/v1/*`.

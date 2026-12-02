@@ -102,6 +102,20 @@ test('fleetConnectSrc limits the wildcard to the configured tailnet on Serve', (
   assert.equal(fleetConnectSrc({...serve, remoteOrigin: 'https://cong-home.tail;net.ts.net'}), "'self'");
 });
 
+test('fleetConnectSrc requires an exact HTTPS origin with valid node and tailnet labels', () => {
+  for (const remoteOrigin of [
+    'https://foo.ts.net',
+    'https://foo..ts.net',
+    'http://a.b.ts.net',
+    'https://a.b.ts.net/',
+    'https://-a.b.ts.net',
+    'https://a.b-.ts.net',
+    `https://a.${'b'.repeat(64)}.ts.net`,
+  ]) {
+    assert.equal(fleetConnectSrc({remoteOrigin, transport: 'serve'}), "'self'", remoteOrigin);
+  }
+});
+
 test('config loads a frozen allowedOrigins list alongside roles', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'hb-cors-'));
   t.after(() => rm(dir, {recursive: true, force: true}));
