@@ -9,18 +9,27 @@ function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+export function isHostId(value) {
+  return typeof value === 'string' && value.length >= 1 && value.length <= 128;
+}
+
+export function isDisplayName(value) {
+  return typeof value === 'string' && value.length <= 64;
+}
+
 export function normalizeAddress(input) {
   if (typeof input !== 'string' || /\s/.test(input)) return null;
 
   const match = /^(https:\/\/)?([a-z0-9.-]+)(?::([0-9]+))?(\/)?$/i.exec(input);
   if (!match) return null;
-  const [, scheme, host, port, slash] = match;
+  const [, scheme, rawHost, rawPort, slash] = match;
   if (slash && !scheme) return null;
-  if (port && Number(port) > 65535) return null;
+  const port = rawPort === undefined ? 443 : Number(rawPort);
+  if (port < 1 || port > 65535) return null;
 
-  const labels = host.replace(/\.$/, '').split('.');
-  if (labels.some(label => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))) return null;
-  return host.toLowerCase() + (port ? `:${port}` : '');
+  const host = rawHost.toLowerCase().replace(/\.$/, '');
+  if (host.split('.').some(label => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) return null;
+  return port === 443 ? host : `${host}:${port}`;
 }
 
 function readStorage(storage, key) {
@@ -42,12 +51,14 @@ function writeStorage(storage, key, value) {
 function registryEntries(value) {
   if (!Array.isArray(value)) return [];
   const machines = [];
+  const addresses = new Set();
   for (const entry of value) {
     if (!isRecord(entry)) continue;
-    const {address, hostId, displayName, label, addedAt} = entry;
-    if (typeof address !== 'string' || normalizeAddress(address) !== address ||
-        typeof hostId !== 'string' || typeof displayName !== 'string' ||
+    const {hostId, displayName, label, addedAt} = entry;
+    const address = normalizeAddress(entry.address);
+    if (address === null || addresses.has(address) || !isHostId(hostId) || !isDisplayName(displayName) ||
         (label !== null && typeof label !== 'string') || !Number.isFinite(addedAt)) continue;
+    addresses.add(address);
     machines.push({address, hostId, displayName, label, addedAt});
   }
   return machines;
@@ -82,7 +93,7 @@ export function classify(result, saved) {
   if (!result.ok || result.status !== 200) return {state: 'not-compatible'};
 
   const {body} = result;
-  if (!isRecord(body) || typeof body.hostId !== 'string' || !isRecord(body.data) ||
+  if (!isRecord(body) || !isHostId(body.hostId) || !isRecord(body.data) ||
       !Number.isFinite(body.data.cpu?.percent) || !Number.isFinite(body.data.memory?.percent)) {
     return {state: 'not-compatible'};
   }

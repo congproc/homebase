@@ -32,7 +32,9 @@ type Classification =
   | {state: 'identity-changed'; data?: never; newHostId: string}
   | {state: 'cant-reach' | 'not-authorized' | 'not-compatible'; data?: never; newHostId?: never};
 
-export function normalizeAddress(input: string): string | null;
+export function isHostId(value: unknown): value is string;
+export function isDisplayName(value: unknown): value is string;
+export function normalizeAddress(input: unknown): string | null;
 export function loadRegistry(storage: StorageReader): Machine[];
 export function saveRegistry(storage: StorageWriter, machines: readonly Machine[]): void;
 export function addMachine(machines: readonly Machine[], machine: Machine): Machine[];

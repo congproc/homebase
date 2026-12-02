@@ -1,9 +1,9 @@
 import {useCallback, useEffect, useState} from 'react';
 import type {FormEvent} from 'react';
 import {
-  addMachine, CANT_REACH_HINT, classify, clearSnapshot, diskLevel, isStale, loadRegistry,
-  loadSnapshots, normalizeAddress, POLL_MS, removeMachine, renameMachine, saveRegistry,
-  saveSnapshot, STALE_MS, TIMEOUT_MS,
+  addMachine, CANT_REACH_HINT, classify, clearSnapshot, diskLevel, isDisplayName, isHostId,
+  isStale, loadRegistry, loadSnapshots, normalizeAddress, POLL_MS, removeMachine, renameMachine,
+  saveRegistry, saveSnapshot, STALE_MS, TIMEOUT_MS,
 } from './state.mjs';
 import type {Machine, Snapshot} from './state.mjs';
 
@@ -32,7 +32,7 @@ const statusLabel = {
 function loadSelfHostId(): string | null {
   try {
     const pin = JSON.parse(storage.getItem(SELF_KEY) ?? 'null');
-    return typeof pin?.hostId === 'string' && pin.hostId ? pin.hostId : null;
+    return isHostId(pin?.hostId) ? pin.hostId : null;
   } catch {
     return null;
   }
@@ -56,8 +56,8 @@ async function fetchResult(endpoint: 'identity' | 'summary', address: string | n
 async function lookupIdentity(address: string | null): Promise<{state: 'verified'; identity: Identity} | Failure> {
   const result = await fetchResult('identity', address);
   if (result.ok && result.body && typeof result.body === 'object' &&
-      'hostId' in result.body && typeof result.body.hostId === 'string' && result.body.hostId &&
-      'displayName' in result.body && typeof result.body.displayName === 'string') {
+      'hostId' in result.body && isHostId(result.body.hostId) &&
+      'displayName' in result.body && isDisplayName(result.body.displayName)) {
     const {hostId, displayName} = result.body;
     return {state: 'verified', identity: {hostId, displayName}};
   }
@@ -104,6 +104,7 @@ function FleetCard({address, hostId, label, refresh, onPinSelf, onTrust, onRenam
   });
   const [now, setNow] = useState(Date.now);
   const [editLabel, setEditLabel] = useState<string | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState(false);
 
   useEffect(() => {
     let timer: number | undefined;
@@ -194,7 +195,7 @@ function FleetCard({address, hostId, label, refresh, onPinSelf, onTrust, onRenam
     </div>}
     {onRename && <div className="card-actions">
       {editLabel === null
-        ? <button className="text-button" onClick={() => setEditLabel(label)}>Rename</button>
+        ? <button className="text-button" aria-label={`Rename ${label}`} onClick={() => setEditLabel(label)}>Rename</button>
         : <form className="rename-form" onSubmit={event => {
           event.preventDefault();
           onRename(editLabel.trim() || null);
@@ -204,7 +205,15 @@ function FleetCard({address, hostId, label, refresh, onPinSelf, onTrust, onRenam
           <button className="button">Save</button>
           <button className="text-button" type="button" onClick={() => setEditLabel(null)}>Cancel</button>
         </form>}
-      {onRemove && <button className="text-button" onClick={onRemove}>Remove</button>}
+      {onRemove && (confirmRemove
+        ? <div className="remove-confirmation" role="group" aria-label={`Remove ${label}?`}>
+          <p>Remove {label}?</p>
+          <button className="button" aria-label={`Remove ${label} (confirm)`} onClick={onRemove}>Remove</button>
+          <button className="text-button" aria-label={`Cancel removal of ${label}`} autoFocus
+            onClick={() => setConfirmRemove(false)}>Cancel</button>
+        </div>
+        : <button className="text-button" aria-label={`Remove ${label}`}
+          onClick={() => setConfirmRemove(true)}>Remove</button>)}
     </div>}
   </article>;
 }
@@ -317,7 +326,7 @@ export function FleetPage() {
     </div>
     {!local && (adding
       ? <AddMachineForm onClose={() => setAdding(false)} onSave={machine => {
-        if (machine.address === location.host || machine.hostId === selfHostId) throw new Error('Already added');
+        if (machine.address === normalizeAddress(location.host) || machine.hostId === selfHostId) throw new Error('Already added');
         updateRegistry(addMachine(machines, machine));
       }} />
       : <button className="button add-machine" onClick={() => setAdding(true)}>+ Add machine</button>)}

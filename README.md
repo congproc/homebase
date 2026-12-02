@@ -169,10 +169,9 @@ Open the fleet page from one machine. Each other machine needs that page's exact
 
 Rollout
 
-1. Release Homebase 2.1.0 and install it on `cong-home`.
-2. Upgrade `cong-chan-linux` from 1.17 to 2.x in a terminal on that machine. Serve setup needs the one-time sudo step.
-3. On each machine, add the other machine's fleet page origin to `access.allowedOrigins`. On `cong-chan-linux`, add `https://cong-home.tail7113f8.ts.net:8443`.
-4. On your phone, open `https://cong-home.tail7113f8.ts.net:8443/fleet` and add `cong-chan-linux.tail7113f8.ts.net:8443`.
+1. Upgrade each machine to Homebase 2.1.0 or later.
+2. On each machine you want to see, add the fleet page's origin, such as `https://machine-a.<tailnet>.ts.net:8443`, to `access.allowedOrigins`. Restart Homebase on that machine.
+3. Open `https://machine-a.<tailnet>.ts.net:8443/fleet` and add the other machines, such as `machine-b.<tailnet>.ts.net:8443`.
 
 ## Features
 

@@ -137,7 +137,7 @@ p { margin: 0; }
   color: var(--amber);
 }
 
-.card-actions, .rename-form {
+.card-actions, .rename-form, .remove-confirmation {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -148,6 +148,7 @@ p { margin: 0; }
 .card-actions { padding: .25rem .5rem; }
 .rename-form { flex: 1 1 100%; padding: .25rem; }
 .rename-form input { flex: 1 1 8rem; }
+.remove-confirmation p { overflow-wrap: anywhere; min-width: 0; }
 
 .add-machine, .add-form { margin-top: 1rem; }
 .add-machine { width: 100%; color: var(--lime); }

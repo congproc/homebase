@@ -51,11 +51,21 @@ test('fleet constants match the polling and storage contract', () => {
 test('normalizeAddress accepts bare hostnames and HTTPS origins', () => {
   assert.equal(normalizeAddress('Cong-Chan-Linux.tail7113f8.ts.net:8443'), 'cong-chan-linux.tail7113f8.ts.net:8443');
   assert.equal(normalizeAddress('https://x.ts.net:8443/'), 'x.ts.net:8443');
-  assert.equal(normalizeAddress('https://X:443'), 'x:443');
+  assert.equal(normalizeAddress('https://X:443'), 'x');
   assert.equal(normalizeAddress('X'), 'x');
   for (const input of ['http://x', 'x.ts.net/api', '', 'a b', 'x/', 'https://x/api',
     'https://x?', 'https://x#', 'https://user@x', 'x:65536', 'x\n']) {
     assert.equal(normalizeAddress(input), null, JSON.stringify(input));
+  }
+});
+
+test('normalizeAddress canonicalizes hostnames and validates ports', () => {
+  for (const [input, expected] of [
+    ['x:1', 'x:1'], ['x:65535', 'x:65535'], ['x:08443', 'x:8443'],
+    ['x:443', 'x'], ['x.ts.net.', 'x.ts.net'],
+  ]) assert.equal(normalizeAddress(input), expected, input);
+  for (const input of ['x:0', 'x:00000', 'x..ts.net', 'x.ts.net..']) {
+    assert.equal(normalizeAddress(input), null, input);
   }
 });
 
@@ -66,6 +76,24 @@ test('loadRegistry survives corrupt storage', () => {
     assert.deepEqual(loadRegistry(storage), []);
   }
   storage.setItem(REGISTRY_KEY, JSON.stringify([null, {...machine, addedAt: '10'}, {...machine, token: 'extra'}]));
+  assert.deepEqual(loadRegistry(storage), [machine]);
+});
+
+test('loadRegistry skips invalid host IDs and oversized display names', () => {
+  const storage = memoryStorage();
+  const boundary = {...machine, hostId: 'x'.repeat(128), displayName: 'x'.repeat(64)};
+  storage.setItem(REGISTRY_KEY, JSON.stringify([
+    {...machine, hostId: 1}, {...machine, hostId: ''}, {...machine, hostId: 'x'.repeat(129)},
+    {...machine, displayName: 'x'.repeat(65)}, boundary,
+  ]));
+  assert.deepEqual(loadRegistry(storage), [boundary]);
+});
+
+test('loadRegistry retains addresses saved with older normalization', () => {
+  const storage = memoryStorage();
+  storage.setItem(REGISTRY_KEY, JSON.stringify([
+    {...machine, address: 'x.ts.net.:08443'}, {...machine, hostId: 'duplicate'},
+  ]));
   assert.deepEqual(loadRegistry(storage), [machine]);
 });
 
@@ -107,6 +135,15 @@ test('identity change blocks data and keeps snapshot', () => {
   saveSnapshot(storage, machine.hostId, snapshot);
   assert.deepEqual(classify(summary('replacement'), machine), {state: 'identity-changed', newHostId: 'replacement'});
   assert.deepEqual(loadSnapshots(storage), {[machine.hostId]: snapshot});
+});
+
+test('classify rejects invalid host IDs before comparing identities', () => {
+  for (const hostId of [0, '', 'x'.repeat(129)]) {
+    assert.deepEqual(classify(summary(hostId), machine), {state: 'not-compatible'});
+  }
+  for (const hostId of ['x', 'x'.repeat(128)]) {
+    assert.deepEqual(classify(summary(hostId), machine), {state: 'identity-changed', newHostId: hostId});
+  }
 });
 
 test('isStale only after 60 seconds', () => {
