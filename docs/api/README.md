@@ -76,7 +76,7 @@ Every `/api/v1/*` endpoint except `GET /api/v1/identity` returns a JSON envelope
 
 | Code | Typical HTTP Status | Meaning |
 | --- | --- | --- |
-| `unauthorized` | `401` | Authentication credentials are missing or invalid. |
+| `unauthorized` | — | Reserved; not emitted by the v1 agent today. Access denials (identity, host, origin, role) return `403 forbidden`. |
 | `forbidden` | `403` | Request denied by host/origin/user access control, invalid `X-Server-Token`, or insufficient role. |
 | `not_found` | `404` | Endpoint or target resource does not exist. |
 | `bad_request` | `400` | Malformed JSON, missing/invalid parameters, unsupported action, or rejected operation. |
@@ -89,7 +89,7 @@ Every `/api/v1/*` endpoint except `GET /api/v1/identity` returns a JSON envelope
 
 Every `POST /api/v1/*` request must satisfy all of the following:
 
-1. **`X-Server-Token` header (required):** Must match the per-process random hex token returned in `GET /api/v1/status` (`data.token`). A missing or mismatched token fails with `403 forbidden`.
+1. **`X-Server-Token` header (required):** Must match the per-process random hex token returned in `GET /api/v1/status` (`data.token`) — the only way to obtain it; it changes when the agent restarts. A missing or mismatched token fails with `403 forbidden`.
 2. **`X-Homebase-Host` header (required):** Must exactly equal the target agent's `hostId` UUID (obtained from `GET /api/v1/identity`). If it does not match, the agent refuses the mutation with **`409 Conflict`** and `error.code = "wrong_host"`. This prevents cross-host misdirection when managing multiple Homebase agents.
 3. **`Content-Type: application/json` (required):** Requests without an `application/json` media type fail with **`415 unsupported_media_type`**.
 4. **Body size limit:** Request bodies must be at most **`32768` bytes**; larger bodies fail with **`413 too_large`**.

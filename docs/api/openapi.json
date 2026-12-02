@@ -39,7 +39,9 @@
         "operationId": "getIdentity",
         "summary": "Get host bootstrap identity",
         "description": "Returns the unenveloped bootstrap document identifying this Homebase agent, its persistent hostId, protocol compatibility, platform, enabled capabilities, and any identity warnings. Clients should verify hostId before trusting a saved endpoint.",
-        "tags": ["bootstrap"],
+        "tags": [
+          "bootstrap"
+        ],
         "x-homebase-role": "viewer",
         "responses": {
           "200": {
@@ -51,9 +53,6 @@
                 }
               }
             }
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -69,7 +68,9 @@
         "operationId": "getCapabilities",
         "summary": "Get resolved feature flags and API capabilities",
         "description": "Returns resolved optional feature states (detected and forced overrides) together with the list of enabled API capability domains.",
-        "tags": ["bootstrap"],
+        "tags": [
+          "bootstrap"
+        ],
         "x-homebase-role": "viewer",
         "responses": {
           "200": {
@@ -81,9 +82,6 @@
                 }
               }
             }
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -99,7 +97,9 @@
         "operationId": "getStatus",
         "summary": "Get full system status snapshot",
         "description": "Returns the latest host telemetry snapshot augmented with space pressure, AI limit summaries, the per-process X-Server-Token value, agent version, update availability, and unread alert count.",
-        "tags": ["monitoring"],
+        "tags": [
+          "monitoring"
+        ],
         "x-homebase-role": "viewer",
         "responses": {
           "200": {
@@ -115,9 +115,6 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -132,7 +129,9 @@
         "operationId": "getPower",
         "summary": "Get sleep and power management state",
         "description": "Versioned mirror of GET /api/power.",
-        "tags": ["power"],
+        "tags": [
+          "power"
+        ],
         "x-homebase-role": "viewer",
         "responses": {
           "200": {
@@ -148,9 +147,6 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -163,7 +159,9 @@
         "operationId": "updatePower",
         "summary": "Update sleep and power management settings",
         "description": "Versioned mirror of POST /api/power.",
-        "tags": ["power"],
+        "tags": [
+          "power"
+        ],
         "x-homebase-role": "operator",
         "security": [
           {
@@ -204,9 +202,6 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -230,7 +225,9 @@
         "operationId": "getEnergy",
         "summary": "Get energy consumption and cost telemetry",
         "description": "Versioned mirror of GET /api/energy.",
-        "tags": ["power"],
+        "tags": [
+          "power"
+        ],
         "x-homebase-role": "viewer",
         "responses": {
           "200": {
@@ -246,9 +243,6 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -263,7 +257,9 @@
         "operationId": "getProfile",
         "summary": "Get CPU/GPU power profile state",
         "description": "Versioned mirror of GET /api/profile.",
-        "tags": ["power"],
+        "tags": [
+          "power"
+        ],
         "x-homebase-role": "viewer",
         "responses": {
           "200": {
@@ -279,9 +275,6 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -294,7 +287,9 @@
         "operationId": "updateProfile",
         "summary": "Update CPU/GPU power profile settings",
         "description": "Versioned mirror of POST /api/profile.",
-        "tags": ["power"],
+        "tags": [
+          "power"
+        ],
         "x-homebase-role": "operator",
         "security": [
           {
@@ -335,9 +330,6 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -361,7 +353,9 @@
         "operationId": "getAdvisor",
         "summary": "Get host optimization recommendations",
         "description": "Versioned mirror of GET /api/advisor.",
-        "tags": ["monitoring"],
+        "tags": [
+          "monitoring"
+        ],
         "x-homebase-role": "viewer",
         "responses": {
           "200": {
@@ -377,9 +371,6 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -394,7 +385,9 @@
         "operationId": "getDesktop",
         "summary": "Get local desktop session state",
         "description": "Versioned mirror of GET /api/desktop.",
-        "tags": ["control"],
+        "tags": [
+          "control"
+        ],
         "x-homebase-role": "viewer",
         "responses": {
           "200": {
@@ -410,9 +403,6 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -427,7 +417,9 @@
         "operationId": "getMachine",
         "summary": "Get machine reboot/poweroff capability and lockout status",
         "description": "Versioned mirror of GET /api/machine.",
-        "tags": ["control"],
+        "tags": [
+          "control"
+        ],
         "x-homebase-role": "viewer",
         "responses": {
           "200": {
@@ -443,9 +435,6 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -458,7 +447,9 @@
         "operationId": "runMachineAction",
         "summary": "Trigger a password-confirmed host reboot or power off",
         "description": "Versioned mirror of POST /api/machine. Requires owner role and server account password verification.",
-        "tags": ["control"],
+        "tags": [
+          "control"
+        ],
         "x-homebase-role": "owner",
         "security": [
           {
@@ -499,9 +490,6 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -525,7 +513,9 @@
         "operationId": "getUpdate",
         "summary": "Get Homebase self-update status",
         "description": "Versioned mirror of GET /api/update.",
-        "tags": ["control"],
+        "tags": [
+          "control"
+        ],
         "x-homebase-role": "viewer",
         "responses": {
           "200": {
@@ -541,9 +531,6 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -556,7 +543,9 @@
         "operationId": "runUpdateAction",
         "summary": "Check for or apply a Homebase update",
         "description": "Versioned mirror of POST /api/update. Required role depends on body.action: check requires operator; apply requires owner.",
-        "tags": ["control"],
+        "tags": [
+          "control"
+        ],
         "x-homebase-role": "owner",
         "x-homebase-role-by-action": {
           "check": "operator",
@@ -601,9 +590,6 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -627,7 +613,9 @@
         "operationId": "getAlerts",
         "summary": "Get alerts and alert rule configuration",
         "description": "Versioned mirror of GET /api/alerts.",
-        "tags": ["monitoring"],
+        "tags": [
+          "monitoring"
+        ],
         "x-homebase-role": "viewer",
         "responses": {
           "200": {
@@ -643,9 +631,6 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -658,7 +643,9 @@
         "operationId": "updateAlerts",
         "summary": "Acknowledge alerts or update alert settings",
         "description": "Versioned mirror of POST /api/alerts.",
-        "tags": ["monitoring"],
+        "tags": [
+          "monitoring"
+        ],
         "x-homebase-role": "operator",
         "security": [
           {
@@ -699,9 +686,6 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -725,7 +709,9 @@
         "operationId": "getTraffic",
         "summary": "Get web and Tailscale traffic analytics",
         "description": "Versioned mirror of GET /api/traffic.",
-        "tags": ["monitoring"],
+        "tags": [
+          "monitoring"
+        ],
         "x-homebase-role": "viewer",
         "parameters": [
           {
@@ -744,7 +730,11 @@
             "description": "Aggregation window for traffic history.",
             "schema": {
               "type": "string",
-              "enum": ["24h", "7d", "30d"]
+              "enum": [
+                "24h",
+                "7d",
+                "30d"
+              ]
             }
           }
         ],
@@ -762,9 +752,6 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -779,7 +766,9 @@
         "operationId": "updateTrafficControl",
         "summary": "Revoke sessions or block/unblock IP addresses",
         "description": "Versioned mirror of POST /api/traffic/control.",
-        "tags": ["monitoring"],
+        "tags": [
+          "monitoring"
+        ],
         "x-homebase-role": "operator",
         "security": [
           {
@@ -820,9 +809,6 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -846,7 +832,9 @@
         "operationId": "getAiLimits",
         "summary": "Get AI coding agent usage limits and burn-rate forecasts",
         "description": "Versioned mirror of GET /api/ai/limits.",
-        "tags": ["monitoring"],
+        "tags": [
+          "monitoring"
+        ],
         "x-homebase-role": "viewer",
         "parameters": [
           {
@@ -856,7 +844,10 @@
             "description": "Pass \"1\" to bypass cache and trigger an immediate refresh (subject to cooldown).",
             "schema": {
               "type": "string",
-              "enum": ["0", "1"]
+              "enum": [
+                "0",
+                "1"
+              ]
             }
           }
         ],
@@ -874,9 +865,6 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -891,7 +879,9 @@
         "operationId": "getStorage",
         "summary": "List mounted filesystems, scan metadata, and space pressure",
         "description": "Versioned mirror of GET /api/storage.",
-        "tags": ["storage"],
+        "tags": [
+          "storage"
+        ],
         "x-homebase-role": "viewer",
         "responses": {
           "200": {
@@ -907,9 +897,6 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -922,7 +909,9 @@
         "operationId": "runStorageAction",
         "summary": "Run a storage scan, cleanup, deletion, or trash operation",
         "description": "Versioned mirror of POST /api/storage. Required role depends on body.action: scan and cancel require operator; cleanup, delete-prepare, delete, delete-prepare-many, delete-many, trash-restore, and trash-purge require owner.",
-        "tags": ["storage"],
+        "tags": [
+          "storage"
+        ],
         "x-homebase-role": "owner",
         "x-homebase-role-by-action": {
           "scan": "operator",
@@ -974,9 +963,6 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -1000,7 +986,9 @@
         "operationId": "getStorageTrash",
         "summary": "List items currently in Homebase trash",
         "description": "Versioned mirror of GET /api/storage/trash.",
-        "tags": ["storage"],
+        "tags": [
+          "storage"
+        ],
         "x-homebase-role": "operator",
         "responses": {
           "200": {
@@ -1016,9 +1004,6 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -1033,7 +1018,9 @@
         "operationId": "getStorageCleanup",
         "summary": "Get cleanup tools, deletion candidates, growth hotspots, and deleted-open files",
         "description": "Versioned mirror of GET /api/storage/cleanup.",
-        "tags": ["storage"],
+        "tags": [
+          "storage"
+        ],
         "x-homebase-role": "operator",
         "parameters": [
           {
@@ -1052,7 +1039,10 @@
             "description": "Pass \"1\" to re-measure cleanup tool reclaimable space.",
             "schema": {
               "type": "string",
-              "enum": ["0", "1"]
+              "enum": [
+                "0",
+                "1"
+              ]
             }
           }
         ],
@@ -1070,9 +1060,6 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -1087,7 +1074,9 @@
         "operationId": "getStorageItem",
         "summary": "Inspect a scanned file or directory on a mount",
         "description": "Versioned mirror of GET /api/storage/item.",
-        "tags": ["storage"],
+        "tags": [
+          "storage"
+        ],
         "x-homebase-role": "operator",
         "parameters": [
           {
@@ -1124,9 +1113,6 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -1141,7 +1127,9 @@
         "operationId": "getStorageTree",
         "summary": "Browse scanned directory usage tree for a mount",
         "description": "Versioned mirror of GET /api/storage/tree.",
-        "tags": ["storage"],
+        "tags": [
+          "storage"
+        ],
         "x-homebase-role": "operator",
         "parameters": [
           {
@@ -1190,9 +1178,6 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -1207,7 +1192,9 @@
         "operationId": "runAction",
         "summary": "Execute a service, agent, docker, tmux, or desktop action",
         "description": "Versioned mirror of POST /api/action covering desktop, service, agent, docker, and tmux operations.",
-        "tags": ["control"],
+        "tags": [
+          "control"
+        ],
         "x-homebase-role": "operator",
         "security": [
           {
@@ -1247,9 +1234,6 @@
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -1310,16 +1294,6 @@
     "responses": {
       "BadRequest": {
         "description": "Invalid request JSON, unsupported action, or rejected operation.",
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/ErrorEnvelope"
-            }
-          }
-        }
-      },
-      "Unauthorized": {
-        "description": "Authentication missing or invalid.",
         "content": {
           "application/json": {
             "schema": {
@@ -1393,7 +1367,13 @@
       "Envelope": {
         "type": "object",
         "description": "Standard v1 success response envelope.",
-        "required": ["protocol", "hostId", "agentVersion", "generatedAt", "data"],
+        "required": [
+          "protocol",
+          "hostId",
+          "agentVersion",
+          "generatedAt",
+          "data"
+        ],
         "properties": {
           "protocol": {
             "type": "integer",
@@ -1436,7 +1416,11 @@
       "ErrorEnvelope": {
         "type": "object",
         "description": "Standard v1 error response envelope.",
-        "required": ["protocol", "hostId", "error"],
+        "required": [
+          "protocol",
+          "hostId",
+          "error"
+        ],
         "properties": {
           "protocol": {
             "type": "integer",
@@ -1450,7 +1434,10 @@
           },
           "error": {
             "type": "object",
-            "required": ["code", "message"],
+            "required": [
+              "code",
+              "message"
+            ],
             "properties": {
               "code": {
                 "$ref": "#/components/schemas/ErrorCode"
@@ -1494,7 +1481,10 @@
           },
           "protocol": {
             "type": "object",
-            "required": ["version", "min"],
+            "required": [
+              "version",
+              "min"
+            ],
             "properties": {
               "version": {
                 "type": "integer",
@@ -1536,7 +1526,12 @@
       "FeatureState": {
         "type": "object",
         "description": "Detection and configuration override state for an optional dashboard feature.",
-        "required": ["on", "detected", "forced", "reason"],
+        "required": [
+          "on",
+          "detected",
+          "forced",
+          "reason"
+        ],
         "properties": {
           "on": {
             "type": "boolean",
@@ -1559,7 +1554,14 @@
       "FeaturesMap": {
         "type": "object",
         "description": "Resolved state for each optional Homebase feature.",
-        "required": ["docker", "tmux", "ai", "traffic", "energy", "gpu"],
+        "required": [
+          "docker",
+          "tmux",
+          "ai",
+          "traffic",
+          "energy",
+          "gpu"
+        ],
         "properties": {
           "docker": {
             "$ref": "#/components/schemas/FeatureState"
@@ -1602,7 +1604,10 @@
       "CapabilitiesData": {
         "type": "object",
         "description": "Payload returned in Envelope.data by GET /api/v1/capabilities.",
-        "required": ["features", "api"],
+        "required": [
+          "features",
+          "api"
+        ],
         "properties": {
           "features": {
             "$ref": "#/components/schemas/FeaturesMap"
@@ -1706,7 +1711,10 @@
             "description": "RAM usage summary ({used, total, percent})."
           },
           "disk": {
-            "type": ["object", "null"],
+            "type": [
+              "object",
+              "null"
+            ],
             "description": "Root filesystem usage summary ({total, used, percent}) or null if statfs failed."
           },
           "uptime": {
@@ -1848,11 +1856,17 @@
       "MachinePostBody": {
         "type": "object",
         "description": "Password-confirmed machine power action request.",
-        "required": ["action", "password"],
+        "required": [
+          "action",
+          "password"
+        ],
         "properties": {
           "action": {
             "type": "string",
-            "enum": ["reboot", "poweroff"]
+            "enum": [
+              "reboot",
+              "poweroff"
+            ]
           },
           "password": {
             "type": "string",
@@ -1864,18 +1878,25 @@
       "UpdatePostBody": {
         "type": "object",
         "description": "Homebase update action request.",
-        "required": ["action"],
+        "required": [
+          "action"
+        ],
         "properties": {
           "action": {
             "type": "string",
-            "enum": ["check", "apply"]
+            "enum": [
+              "check",
+              "apply"
+            ]
           }
         }
       },
       "StoragePostBody": {
         "type": "object",
         "description": "Storage action request. Additional fields depend on the selected action.",
-        "required": ["action"],
+        "required": [
+          "action"
+        ],
         "properties": {
           "action": {
             "type": "string",
