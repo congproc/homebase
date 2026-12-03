@@ -178,7 +178,7 @@ Both `/` and `/fleet` register a versioned service worker (`/sw.js`) that precac
 
 ### TrueNAS SCALE bridge
 
-TrueNAS SCALE hosts can join your Fleet independently without installing the Linux agent on TrueNAS OS or routing through Ubuntu. Deploy the zero-dependency NAS-local bridge container with its Tailscale Serve sidecar ([truenas/docker-compose.yml](truenas/docker-compose.yml)) — it speaks both TrueNAS JSON-RPC 2.0 WebSocket (`/api/current`) and REST v2.0 (`/api/v2.0`), keeps API keys on the NAS with strict TLS verification, and serves `/api/v1/*`, `/fleet`, and the dashboard directly. See [docs/TRUENAS-BRIDGE.md](docs/TRUENAS-BRIDGE.md) for setup and pairing instructions.
+TrueNAS SCALE hosts can join your Fleet independently without installing the Linux agent on TrueNAS OS or routing through Ubuntu. Deploy the zero-dependency NAS-local bridge container with its Tailscale Serve sidecar ([truenas/docker-compose.yml](truenas/docker-compose.yml)) — it speaks both TrueNAS JSON-RPC 2.0 WebSocket (`/api/current`) and REST v2.0 (`/api/v2.0`), keeps API keys on the NAS with strict TLS verification, and serves `/api/v1/*`, `/fleet`, and the dashboard directly. To install, run `./truenas/setup.sh` from the Homebase folder on the TrueNAS SCALE shell: it asks for your TrueNAS API key and Tailscale auth key (hidden input, saved as private files), starts the bridge, and prints a pairing link to paste into Fleet. See [docs/TRUENAS-BRIDGE.md](docs/TRUENAS-BRIDGE.md) for details and manual setup.
 
 Open the fleet page from one preferred machine. Each other machine needs that page's exact HTTPS origin, including its port, in `access.allowedOrigins`. The machine serving the page reads its own data directly.
 

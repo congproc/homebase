@@ -32,7 +32,7 @@ writeFileSync(path.join(stage, 'package.json'), JSON.stringify({
     'pair:truenas': 'node server/truenas-bridge.mjs --pair',
   },
 }, null, 2) + '\n');
-for (const f of ['install.sh', 'uninstall.sh', 'server/cli.mjs', 'server/truenas-bridge.mjs', 'system/install-power.py', 'system/homebase-power', 'system/server-smart-sleep', 'system/server-night-sleep']) chmodSync(path.join(stage, f), 0o755);
+for (const f of ['install.sh', 'uninstall.sh', 'server/cli.mjs', 'server/truenas-bridge.mjs', 'system/install-power.py', 'system/homebase-power', 'system/server-smart-sleep', 'system/server-night-sleep', 'truenas/setup.sh']) chmodSync(path.join(stage, f), 0o755);
 
 const tarball = path.join(out, `${name}.tar.gz`);
 execFileSync('tar', ['--owner=0', '--group=0', '--numeric-owner', '--sort=name', '-czf', tarball, '-C', out, name]);

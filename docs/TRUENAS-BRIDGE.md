@@ -15,6 +15,46 @@ It runs as a lightweight, zero-dependency Node 22 container (Docker Compose / Tr
 
 ## Setup on TrueNAS SCALE
 
+### Quick setup (recommended)
+
+You need two keys ready to paste:
+
+- **TrueNAS API key:** in the TrueNAS web UI open the account menu (top right) → **API Keys** → **Add**, name it `homebase-bridge` (use a scoped read-only user/role if your version supports it).
+- **Tailscale auth key:** generate one at <https://login.tailscale.com/admin/settings/keys>.
+
+Then, from the Homebase release folder (or a repository checkout with `npm run build` done) on the TrueNAS SCALE shell, as root or a user in the `docker` group, run:
+
+```sh
+./truenas/setup.sh
+```
+
+The script:
+
+1. Checks that Docker and Docker Compose are available.
+2. Asks for the TrueNAS API key with hidden input and saves it to `truenas/secrets/truenas_api_key` (`0600`). The key is never echoed, logged, or passed on a command line.
+3. Asks for the Tailscale auth key (hidden), the TrueNAS web UI address, your Tailscale login, a display name, and optionally your existing Fleet address. These go into `truenas/.env` (`0600`), which Docker Compose reads.
+4. Optionally copies a TrueNAS CA certificate to `truenas/secrets/truenas_ca.crt` and mounts it (via the generated `truenas/secrets/compose.ca.yml`).
+5. Starts the Tailscale sidecar, detects the bridge address (`https://homebase-truenas.<your-tailnet>.ts.net:8443`), builds and starts the bridge, and waits up to about 60 seconds for it to become healthy.
+6. Prints the pairing QR code and link. Open Fleet on your phone, tap **Add**, and paste the link.
+
+Re-running is safe: saved keys and settings are kept and offered as defaults. Use `--reset-key` to replace the TrueNAS API key or `--reset-tailscale-key` to replace the Tailscale auth key.
+
+For unattended installs, use `--non-interactive` and pass key **files** (never the keys themselves):
+
+```sh
+HOMEBASE_TRUENAS_API_KEY_FILE=/root/truenas_api_key \
+HOMEBASE_TS_AUTHKEY_FILE=/root/ts_authkey \
+TRUENAS_URL=https://truenas.local \
+HOMEBASE_TAILSCALE_LOGIN=you@example.com \
+./truenas/setup.sh --non-interactive
+```
+
+Run `./truenas/setup.sh --help` for all options and environment variables (`HOMEBASE_DISPLAY_NAME`, `HOMEBASE_ALLOWED_ORIGINS`, `HOMEBASE_TAILSCALE_ORIGIN`, `HOMEBASE_TRUENAS_CA_FILE`, `TRUENAS_ALLOW_CONTROLS`). If setup stops, it prints what failed and where to look (`docker logs homebase-truenas`, `docker logs homebase-truenas-tailscale`).
+
+## Advanced: manual setup
+
+Use these steps if you prefer to configure the bridge by hand or deploy it as a TrueNAS Custom App.
+
 ### 1. Create a scoped TrueNAS API key
 
 In the TrueNAS SCALE web UI:
