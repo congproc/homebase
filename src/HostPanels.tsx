@@ -229,26 +229,28 @@ export function OfflineCachePanel() {
       <div className="details-grid">
         <small className="dim">App files: {bytes(stats.assetBytes)} · Last view: {bytes(stats.snapshotBytes)} · History ({stats.rollupCount} entries): {bytes(stats.rollupBytes)}</small>
         <div className="details-controls">
-          <label>
-            Keep snapshots for
-            <select className="button small" disabled={busy} value={stats.settings.snapshotTtlHours}
-              onChange={e => void onChangeTtl(Number(e.target.value))}>
-              <option value={12}>12 hours</option>
-              <option value={24}>24 hours</option>
-              <option value={72}>3 days</option>
-              <option value={168}>7 days</option>
-            </select>
-          </label>
-          <label>
-            Storage limit
-            <select className="button small" disabled={busy} value={Math.round(stats.settings.budgetBytes / (1024 * 1024))}
-              onChange={e => void onChangeBudget(Number(e.target.value))}>
-              <option value={5}>5 MB</option>
-              <option value={10}>10 MB</option>
-              <option value={25}>25 MB</option>
-            </select>
-          </label>
-          <button className="button small" disabled={busy || stats.rollupCount === 0} onClick={() => void onClearHistory()}>Clear history only</button>
+          <div className="details-control-group">
+            <span>Keep snapshots</span>
+            <div className="segmented small" role="radiogroup" aria-label="Keep snapshots for">
+              {([[12, '12h'], [24, '24h'], [72, '3d'], [168, '7d']] as const).map(([hours, label]) => (
+                <button key={hours} type="button" role="radio" aria-checked={stats.settings.snapshotTtlHours === hours}
+                  className={stats.settings.snapshotTtlHours === hours ? 'selected' : ''} disabled={busy}
+                  onClick={() => stats.settings.snapshotTtlHours !== hours && void onChangeTtl(hours)}>{label}</button>
+              ))}
+            </div>
+          </div>
+          <div className="details-control-group">
+            <span>Storage limit</span>
+            <div className="segmented small" role="radiogroup" aria-label="Storage limit">
+              {[5, 10, 25].map(mb => {
+                const active = Math.round(stats.settings.budgetBytes / (1024 * 1024)) === mb;
+                return <button key={mb} type="button" role="radio" aria-checked={active}
+                  className={active ? 'selected' : ''} disabled={busy}
+                  onClick={() => !active && void onChangeBudget(mb)}>{mb} MB</button>;
+              })}
+            </div>
+          </div>
+          <button type="button" className="button small details-clear" disabled={busy || stats.rollupCount === 0} onClick={() => void onClearHistory()}>Clear history only</button>
         </div>
       </div>
     </details>
