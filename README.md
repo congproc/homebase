@@ -170,7 +170,11 @@ There are three ways to add machines to `/fleet` (every method verifies HTTPS TL
 - **QR pairing & CLI:** open **Pair / Access** in `/fleet` to show a scannable QR code and manage allowed origins in the browser, or run `homebase pair --fleet-origin https://machine-a.<tailnet>.ts.net:8443 --allow` (or `homebase allow https://machine-a.<tailnet>.ts.net:8443`) on the target host.
 - **Manual address or pairing link:** select **Add machine**, enter a short machine name (`nas`), full MagicDNS address (`nas.<tailnet>.ts.net:8443`), or paste a `homebase pair` link.
 
-Each browser origin stores its own registry and last-known readings (`homebase.fleet.self.v1` pins the page's own host ID). Use **Import / Export** to move a secret-free JSON registry between devices or browsers; imports validate every entry, handle endpoint moves, and refuse to overwrite an existing address whose pinned host ID differs.
+Each browser origin stores its own registry and last-known readings (`homebase.fleet.self.v1` pins the page's own host ID). Use **Backup** to move a secret-free JSON registry between devices or browsers; imports validate every entry, handle endpoint moves, and refuse to overwrite an existing address whose pinned host ID differs.
+
+### Offline PWA & bounded cache
+
+Both `/` and `/fleet` register a versioned service worker (`/sw.js`) that precaches the app shell and lazy route chunks for offline cold launch while never caching `/api/*` responses. Sanitized snapshots and tiered metric rollups (1-min/24h, 15-min/7d, hourly/30d, daily/90d) are stored in IndexedDB under a configurable **≤ 25 MB** budget (including app assets) with oldest-first pruning, zero credentials/tokens/logs cached, automatic purge on `403` access revocation, and read-only offline mode (all controls disabled while offline). Manage cache size, retention, and clearing under **Host → Offline cache & PWA** or **Fleet → Backup → Cache**.
 
 Open the fleet page from one preferred machine. Each other machine needs that page's exact HTTPS origin, including its port, in `access.allowedOrigins`. The machine serving the page reads its own data directly.
 

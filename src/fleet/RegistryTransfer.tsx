@@ -1,7 +1,13 @@
-import {useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useState} from 'react';
 import type {ChangeEvent} from 'react';
+import {clearAllOfflineData, clearOfflineHistory, getOfflineStats} from '../lib/offline-store';
+import type {OfflineStats} from '../lib/offline-store';
 import {applyRegistryImport, exportRegistry, planRegistryImport} from './state.mjs';
 import type {ImportPlan, Machine} from './state.mjs';
+
+function formatBytes(v: number) {
+  return v >= 1024 ** 2 ? `${(v / 1024 ** 2).toFixed(1)} MB` : v >= 1024 ? `${(v / 1024).toFixed(1)} KB` : `${Math.round(v)} B`;
+}
 
 export function RegistryTransfer({
   machines,
@@ -18,12 +24,22 @@ export function RegistryTransfer({
   onImport: (nextMachines: Machine[]) => void;
   onClose: () => void;
 }) {
-  const [tab, setTab] = useState<'export' | 'import'>('export');
+  const [tab, setTab] = useState<'export' | 'import' | 'cache'>('export');
   const [copied, setCopied] = useState(false);
   const [rawInput, setRawInput] = useState('');
   const [includeMoves, setIncludeMoves] = useState(true);
   const [importError, setImportError] = useState('');
   const [appliedNote, setAppliedNote] = useState('');
+  const [cacheStats, setCacheStats] = useState<OfflineStats | null>(null);
+  const [cacheBusy, setCacheBusy] = useState(false);
+
+  const loadStats = useCallback(async () => {
+    setCacheStats(await getOfflineStats());
+  }, []);
+
+  useEffect(() => {
+    if (tab === 'cache') void loadStats();
+  }, [tab, loadStats]);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -111,11 +127,13 @@ export function RegistryTransfer({
       <button type="button" className="text-button" onClick={onClose}>Close</button>
     </div>
 
-    <div className="tab-row" role="tablist" aria-label="Transfer mode">
+    <div className="tab-row" role="tablist" aria-label="Backup and offline cache">
       <button type="button" role="tab" aria-selected={tab === 'export'} className={tab === 'export' ? 'button primary' : 'button'}
         onClick={() => setTab('export')}>Export</button>
       <button type="button" role="tab" aria-selected={tab === 'import'} className={tab === 'import' ? 'button primary' : 'button'}
         onClick={() => { setTab('import'); setAppliedNote(''); }}>Import</button>
+      <button type="button" role="tab" aria-selected={tab === 'cache'} className={tab === 'cache' ? 'button primary' : 'button'}
+        onClick={() => setTab('cache')}>Cache</button>
     </div>
 
     {tab === 'export' && <div className="transfer-body">
@@ -181,6 +199,35 @@ export function RegistryTransfer({
         </button>
         <button type="button" className="text-button" onClick={onClose}>Cancel</button>
       </div>
+    </div>}
+
+    {tab === 'cache' && <div className="transfer-body">
+      {!cacheStats
+        ? <p className="panel-status">Measuring offline cache…</p>
+        : <>
+          <p>
+            <strong>{formatBytes(cacheStats.totalBytes)}</strong> of {formatBytes(cacheStats.budgetBytes)} limit
+            {cacheStats.swActive ? ' · Offline launch ready' : ''}
+          </p>
+          <p className="field-help">
+            App files: {formatBytes(cacheStats.assetBytes)} · Snapshots: {formatBytes(cacheStats.snapshotBytes)} · History ({cacheStats.rollupCount} buckets): {formatBytes(cacheStats.rollupBytes)}.
+            No passwords, tokens, or logs are cached.
+          </p>
+          <div className="form-actions">
+            <button type="button" className="button" disabled={cacheBusy || cacheStats.rollupCount === 0} onClick={async () => {
+              setCacheBusy(true);
+              await clearOfflineHistory();
+              await loadStats();
+              setCacheBusy(false);
+            }}>Clear history</button>
+            <button type="button" className="button destructive" disabled={cacheBusy || (cacheStats.snapshotBytes === 0 && cacheStats.rollupBytes === 0)} onClick={async () => {
+              setCacheBusy(true);
+              await clearAllOfflineData();
+              await loadStats();
+              setCacheBusy(false);
+            }}>Clear all cache</button>
+          </div>
+        </>}
     </div>}
   </section>;
 }

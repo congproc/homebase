@@ -322,6 +322,11 @@ p { margin: 0; }
   background: var(--red-bg);
   color: #f0a796;
 }
+.offline-banner {
+  border-color: rgba(229,187,123,.4);
+  background: var(--amber-bg);
+  color: #eac48c;
+}
 .panel-header { display: flex; align-items: flex-start; justify-content: space-between; gap: .75rem; }
 .panel-header h2 { margin: 0 0 .2rem; font-size: 1rem; }
 .panel-header-actions { display: flex; align-items: center; gap: .25rem; flex-shrink: 0; }

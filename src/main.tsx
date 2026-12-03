@@ -2,6 +2,9 @@ import React from 'react';
 import {createRoot} from 'react-dom/client';
 import Home from '../app/page';
 import '../app/homebase.css';
+import {registerServiceWorker} from './lib/pwa';
+
+registerServiceWorker();
 
 /** Keeps one bad reading from blanking the whole dashboard; the next poll usually recovers. */
 class Boundary extends React.Component<{children: React.ReactNode}, {error: Error | null; key: number}> {

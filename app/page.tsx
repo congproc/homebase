@@ -5,6 +5,7 @@ import {Toaster, toast} from 'sonner';
 import {Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut, ConfirmProvider, Dialog, DialogContent, DialogDescription, DialogTitle, LogoMark, Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarTrigger, useConfirm, useSidebar, useStatusFavicon} from '../src/components/ui';
 import {ActivityPanel, AiPanel, ContainersPanel, EventsPanel, GpuPanel, HealthPanel, HostDetails, ModelsPanel, Pill, ProcessesPanel, Skeleton, StatCards, TmuxPanel, agentTitle} from '../src/components/panels';
 import {ago, apiPost, clock, copyText, elapsed, featureOn, health, registerMonitoringTool} from '../src/lib/format';
+import {loadDashboardSnapshot, purgeHostCache, recordMetricSample, saveDashboardSnapshot} from '../src/lib/offline-store';
 import type {FeatureId, Features, Level, Status} from '../src/lib/types';
 
 const PowerPanel = lazy(() => import('../src/PowerPanel'));
@@ -12,6 +13,7 @@ const EnergyPanel = lazy(() => import('../src/EnergyPanel'));
 const PowerProfilePanel = lazy(() => import('../src/PowerProfilePanel').then(m => ({default: m.PowerProfilePanel})));
 const AdvisorPanel = lazy(() => import('../src/PowerProfilePanel').then(m => ({default: m.AdvisorPanel})));
 const SetupPanel = lazy(() => import('../src/HostPanels').then(m => ({default: m.SetupPanel})));
+const OfflineCachePanel = lazy(() => import('../src/HostPanels').then(m => ({default: m.OfflineCachePanel})));
 const FeaturesPanel = lazy(() => import('../src/HostPanels').then(m => ({default: m.FeaturesPanel})));
 const MachinePower = lazy(() => import('../src/HostPanels').then(m => ({default: m.MachinePower})));
 const UpdatePanel = lazy(() => import('../src/HostPanels').then(m => ({default: m.UpdatePanel})));
@@ -114,10 +116,18 @@ function LiveUptime({d}: {d: Status | null}) {
 
 export default function Page() { return <ConfirmProvider><Home /></ConfirmProvider>; }
 
+function selfOfflineKey(): string {
+  try {
+    const pin = JSON.parse(localStorage.getItem('homebase.fleet.self.v1') || 'null') as {hostId?: string} | null;
+    if (pin?.hostId && typeof pin.hostId === 'string') return pin.hostId;
+  } catch { /* private */ }
+  return `origin:${window.location.host}`;
+}
+
 function Home() {
   const ask = useConfirm();
   useEffect(registerMonitoringTool, []);
-  const [d, setData] = useState<Status | null>(null), [error, setError] = useState(''), [route, setRoute] = useState<Route>(fromHash);
+  const [d, setData] = useState<Status | null>(null), [error, setError] = useState(''), [cachedView, setCachedView] = useState(false), [route, setRoute] = useState<Route>(fromHash);
   const [output, setOutput] = useState<{title: string; body: string; session?: string; container?: string} | null>(null);
   const [creating, setCreating] = useState(false), [name, setName] = useState(''), [busy, setBusy] = useState(false), [pending, setPending] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false), [refreshTick, setRefreshTick] = useState(0), [now, setNow] = useState(() => Date.now()), [palette, setPalette] = useState(false), [updateReq, setUpdateReq] = useState(0);
@@ -132,10 +142,55 @@ function Home() {
   }, []);
   useEffect(() => { const onPop = () => setRoute(fromHash()); window.addEventListener('popstate', onPop); return () => window.removeEventListener('popstate', onPop); }, []);
 
+  useEffect(() => {
+    let live = true;
+    void loadDashboardSnapshot<Status>(selfOfflineKey()).then(cached => {
+      if (!live || !cached) return;
+      setData(prev => {
+        if (prev) return prev;
+        setCachedView(true);
+        return cached.data;
+      });
+    });
+    return () => { live = false; };
+  }, []);
+
   const inFlight = useRef<Promise<void> | null>(null);
   const refresh = useCallback(() => inFlight.current ??= (async () => {
-    try { const r = await fetch('/api/status', {signal: AbortSignal.timeout(8000)}); if (!r.ok) throw Error('Local agent is unavailable'); setData(await r.json()); setNow(Date.now()); setError(''); }
-    catch { setError('Connection lost. Retrying every 5 seconds.'); } finally { inFlight.current = null; }
+    const cacheKey = selfOfflineKey();
+    try {
+      const r = await fetch('/api/status', {signal: AbortSignal.timeout(8000)});
+      if (r.status === 403) {
+        void purgeHostCache(cacheKey);
+        setData(null);
+        setCachedView(false);
+        setError('Access denied — cached data cleared.');
+        return;
+      }
+      if (!r.ok) throw Error('Local agent is unavailable');
+      const next = await r.json() as Status;
+      setData(next);
+      setCachedView(false);
+      setNow(Date.now());
+      setError('');
+      void saveDashboardSnapshot(cacheKey, next);
+      const aiPeak = Array.isArray(next.aiLimits) && next.aiLimits.length
+        ? Math.max(...next.aiLimits.map(a => a.maxPercent ?? 0))
+        : null;
+      void recordMetricSample(cacheKey, {
+        at: next.at,
+        cpu: next.cpu,
+        memory: next.memory.percent,
+        disk: next.disk?.percent ?? null,
+        power: next.energy?.available ? next.energy.watts : null,
+        energyWh: next.energy?.available ? next.energy.today : null,
+        aiPeak,
+      });
+    } catch {
+      setError('Offline — showing cached data. Controls are disabled until reconnected.');
+    } finally {
+      inFlight.current = null;
+    }
   })(), []);
   useEffect(() => {
     const first = setTimeout(refresh, 0), poll = setInterval(() => { if (!document.hidden) refresh(); }, 5000), tick = setInterval(() => { if (!document.hidden) setNow(Date.now()); }, 15000);
@@ -145,10 +200,12 @@ function Home() {
   }, [refresh]);
   const manualRefresh = async () => { setRefreshing(true); setRefreshTick(n => n + 1); await Promise.all([refresh(), new Promise(r => setTimeout(r, 180))]); setRefreshing(false); };
 
+  const liveToken = error || cachedView ? undefined : d?.token;
   const action = async (kind: 'docker' | 'tmux' | 'agent', id: string, act: string, label = id, pid?: number) => {
-    if (!d) return; setBusy(true); setPending(`${kind}:${id}:${act}`);
+    if (!d || !liveToken) { toast.error('Offline — actions are disabled until reconnected.'); return; }
+    setBusy(true); setPending(`${kind}:${id}:${act}`);
     try {
-      const res = await apiPost<{output?: string}>('/api/action', d.token, {kind, id, action: act, pid});
+      const res = await apiPost<{output?: string}>('/api/action', liveToken, {kind, id, action: act, pid});
       if (act === 'logs') setOutput({title: `Container logs · ${label}`, body: res.output || 'No output yet.', container: id});
       else if (act === 'capture') setOutput({title: `Session · ${id}`, body: res.output || 'No output yet.', session: id});
       else {
@@ -273,20 +330,20 @@ function Home() {
           <div className="host-identity"><strong>{d?.hostname || 'Local server'}<Pill on={!!d && !error}>{d ? (error ? 'Stale' : 'Online') : 'Connecting'}</Pill></strong>
             <small>{d?.platform || 'Discovering system'} <span>·</span> <span className="mono">{d?.interfaces[0]?.address || '127.0.0.1'}</span>{d?.cpuModel && <span className="hide-md"> <span>·</span> {d.cpuModel}</span>}</small></div>
           <LiveUptime d={d} />
-          <Suspense fallback={null}><MachinePower token={d?.token} hostname={d?.hostname} user={d?.user} /></Suspense>
+          <Suspense fallback={null}><MachinePower token={liveToken} hostname={d?.hostname} user={d?.user} /></Suspense>
         </div>}
         {tabs.length > 1 && <div className="subtabs segmented" role="tablist" aria-label={`${page} sections`}>
           {tabs.map(t => <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'selected' : ''} onClick={() => setPage(`${nav.slug}/${t.id}`)}>{t.label}</button>)}</div>}
         {page === 'Overview' && <><StatCards d={d} go={setPage} /><div className="chart-layout"><ActivityPanel d={d} /><HealthPanel d={d} error={error} go={setPage} /></div><EventsPanel d={d} now={now} /></>}
         {page === 'Resources' && <><StatCards d={d} go={setPage} /><ActivityPanel d={d} /><ProcessesPanel d={d} /><GpuPanel d={d} /></>}
         {page === 'Storage' && <Suspense fallback={pageFallback}><StoragePanel d={d} /></Suspense>}
-        {page === 'Traffic' && <Suspense fallback={pageFallback}><TrafficPanel token={d?.token} /></Suspense>}
-        {page === 'Services' && <Suspense fallback={pageFallback}>{(tab === 'containers' ? <ContainersPanel d={d} busy={busy} pending={pending} full onAction={(id, act) => action('docker', id, act, containers.find(c => c.ID === id)?.Names)}
+        {page === 'Traffic' && <Suspense fallback={pageFallback}><TrafficPanel token={liveToken} /></Suspense>}
+        {page === 'Services' && <Suspense fallback={pageFallback}>{(tab === 'containers' ? <ContainersPanel d={d} busy={busy || !liveToken} pending={pending} full onAction={(id, act) => action('docker', id, act, containers.find(c => c.ID === id)?.Names)}
           onConfirm={async (c, act) => { if (await ask({title: `${act === 'stop' ? 'Stop' : 'Restart'} ${c.Names}?`, body: `This interrupts whatever is running in the container. ${act === 'stop' ? 'It stays stopped until you start it again.' : 'It should be back within a few seconds.'}`, confirm: act === 'stop' ? 'Stop container' : 'Restart container', destructive: act === 'stop'})) action('docker', c.ID, act, c.Names); }} />
-          : <PowerPanel mode="services" token={d?.token} />)}</Suspense>}
-        {page === 'AI & terminals' && <>{has('ai') && <Suspense fallback={pageFallback}><AiLimitsPanel now={now} refreshTick={refreshTick} /></Suspense>}{has('ai') && <AiPanel d={d} detailed busy={busy} pending={pending} onAgent={agentAction} />}{has('ai') && !!d?.models.length && <ModelsPanel d={d} />}{has('tmux') && <TmuxPanel d={d} now={now} busy={busy} pending={pending} onOpen={n => action('tmux', n, 'capture')} onCreate={() => setCreating(true)} onKill={killSession} />}</>}
-        {page === 'Power' && <Suspense fallback={pageFallback}>{tab === 'usage' && <EnergyPanel live={d?.energy} />}{tab === 'save' && <><PowerProfilePanel token={d?.token} now={now} /><AdvisorPanel go={setPage} /></>}{tab === 'sleep' && <PowerPanel mode="settings" token={d?.token} />}</Suspense>}
-        {page === 'Host' && <><Suspense fallback={pageFallback}><SetupPanel token={d?.token} user={d?.user} /><UpdatePanel token={d?.token} user={d?.user} now={now} autoStart={updateReq} /></Suspense><HostDetails d={d} uptime={uptime} /><Suspense fallback={null}><FeaturesPanel features={d?.features} /></Suspense></>}
+          : <PowerPanel mode="services" token={liveToken} />)}</Suspense>}
+        {page === 'AI & terminals' && <>{has('ai') && <Suspense fallback={pageFallback}><AiLimitsPanel now={now} refreshTick={refreshTick} /></Suspense>}{has('ai') && <AiPanel d={d} detailed busy={busy || !liveToken} pending={pending} onAgent={agentAction} />}{has('ai') && !!d?.models.length && <ModelsPanel d={d} />}{has('tmux') && <TmuxPanel d={d} now={now} busy={busy || !liveToken} pending={pending} onOpen={n => action('tmux', n, 'capture')} onCreate={() => setCreating(true)} onKill={killSession} />}</>}
+        {page === 'Power' && <Suspense fallback={pageFallback}>{tab === 'usage' && <EnergyPanel live={d?.energy} />}{tab === 'save' && <><PowerProfilePanel token={liveToken} now={now} /><AdvisorPanel go={setPage} /></>}{tab === 'sleep' && <PowerPanel mode="settings" token={liveToken} />}</Suspense>}
+        {page === 'Host' && <><Suspense fallback={pageFallback}><SetupPanel token={liveToken} user={d?.user} /><UpdatePanel token={liveToken} user={d?.user} now={now} autoStart={updateReq} /><OfflineCachePanel /></Suspense><HostDetails d={d} uptime={uptime} /><Suspense fallback={null}><FeaturesPanel features={d?.features} /></Suspense></>}
         <footer className="page-footer"><span><span className="tiny-dot" /> {error ? 'Readings may be stale' : 'Direct from your machine. No cloud required.'}</span>
           <span className="hide-sm">Press <kbd>1</kbd>–<kbd>{pages.length}</kbd> to switch pages · <kbd>R</kbd> to refresh</span></footer>
       </div>

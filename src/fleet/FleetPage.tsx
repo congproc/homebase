@@ -1,5 +1,6 @@
 import {useCallback, useEffect, useId, useLayoutEffect, useRef, useState} from 'react';
 import {LogoMark, useStatusFavicon} from '../components/brand';
+import {purgeHostCache, recordMetricSample} from '../lib/offline-store';
 import {AddMachineForm} from './AddMachineForm';
 import {failureNote, fetchResult, lookupIdentity, mutateFleetOrigin} from './api';
 import type {Failure} from './api';
@@ -201,9 +202,15 @@ function FleetCard({
           at,
         };
         saveSnapshot(storage, saved.hostId, values);
+        void recordMetricSample(saved.hostId, {at, cpu: values.cpu, memory: values.memory, disk: values.disk});
         setSnapshot(values);
         setNow(at);
         setTrustError('');
+      } else if (reading.state === 'not-authorized') {
+        // Clear cached data immediately on detected revocation.
+        clearSnapshot(storage, saved.hostId);
+        void purgeHostCache(saved.hostId);
+        setSnapshot(null);
       }
       setStatus(reading.state === 'not-compatible' ? {...reading, status: result.status} : reading);
     }
@@ -338,7 +345,19 @@ export function FleetPage() {
   const [allowError, setAllowError] = useState('');
   const [pairNotice, setPairNotice] = useState(() => initialHash.error);
   const [editing, setEditing] = useState(false);
+  const [offline, setOffline] = useState(() => typeof navigator !== 'undefined' && navigator.onLine === false);
   const [levels, setLevels] = useState<Record<string, ReportedLevel>>({});
+
+  useEffect(() => {
+    const onOffline = () => setOffline(true);
+    const onOnline = () => { setOffline(false); setRefresh(v => v + 1); };
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+    };
+  }, []);
   const cardsRef = useRef<HTMLDivElement>(null);
   const addButtonRef = useRef<HTMLButtonElement>(null);
   const focusTarget = useRef<FocusTarget | null>(null);
@@ -493,6 +512,9 @@ export function FleetPage() {
         {summary}
       </p>
     </div>
+    {offline && <div className="notice-banner offline-banner" role="status">
+      <p>You’re offline — showing last saved readings in read-only mode.</p>
+    </div>}
     {pairNotice && <div className="notice-banner" role="alert">
       <p>{pairNotice}</p>
       <button type="button" className="text-button" onClick={() => setPairNotice('')}>Dismiss</button>
@@ -531,6 +553,8 @@ export function FleetPage() {
           onRename={editing ? label => updateRegistry(renameMachine(machines, machine.address, label)) : undefined}
           onRemove={editing ? () => {
             focusTarget.current = {kind: 'after-remove', index};
+            clearSnapshot(storage, machine.hostId);
+            void purgeHostCache(machine.hostId);
             updateRegistry(removeMachine(machines, machine.address));
             forgetLevel(key);
             if (machines.length === 1) setEditing(false);
@@ -539,6 +563,7 @@ export function FleetPage() {
             const trusted = trustMachine(machines, machine.address, newHostId, newDisplayName, selfHostId);
             if (!trusted.ok) return trusted;
             clearSnapshot(storage, machine.hostId);
+            void purgeHostCache(machine.hostId);
             forgetLevel(key);
             updateRegistry(trusted.machines);
             return {ok: true};

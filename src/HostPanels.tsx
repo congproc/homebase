@@ -1,9 +1,11 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
-import {AlertTriangle, ArrowUpRight, BarChart3, Box, Check, Download, Gauge, Globe, Lock, Plug, Power, RefreshCw, RotateCw, ShieldCheck, Terminal, Zap} from 'lucide-react';
+import {AlertTriangle, ArrowUpRight, BarChart3, Box, Check, Download, Gauge, Globe, HardDrive, Lock, Plug, Power, RefreshCw, RotateCw, ShieldCheck, Terminal, Trash2, Zap} from 'lucide-react';
 import {toast} from 'sonner';
 import {Dialog, DialogContent, DialogDescription, DialogTitle, useConfirm} from './components/ui';
 import {Panel, Pill, Skeleton} from './components/panels';
-import {ago, apiPost, getCached, setCached} from './lib/format';
+import {ago, apiPost, bytes, getCached, setCached} from './lib/format';
+import {clearAllOfflineData, clearOfflineHistory, getOfflineStats, saveRetentionSettings} from './lib/offline-store';
+import type {OfflineStats} from './lib/offline-store';
 import type {FeatureId, Features} from './lib/types';
 
 type SetupState = {
@@ -160,6 +162,95 @@ export function SetupPanel({token, user}: {token?: string; user?: string}) {
         toast.success(dialog === 'power' ? 'Admin & power controls are ready' : `Phone access enabled at ${next.tailscale.origin}`);
       }}
     />
+  </Panel>;
+}
+
+/* ---------- OfflineCachePanel ---------- */
+export function OfflineCachePanel() {
+  const [stats, setStats] = useState<OfflineStats | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    setStats(await getOfflineStats());
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+
+  if (!stats) return null;
+  const pct = Math.min(100, Math.round((stats.totalBytes / Math.max(1, stats.budgetBytes)) * 100));
+
+  async function onClearHistory() {
+    setBusy(true);
+    await clearOfflineHistory();
+    await load();
+    setBusy(false);
+    toast.success('Cached metric history cleared');
+  }
+
+  async function onClearAll() {
+    setBusy(true);
+    await clearAllOfflineData();
+    await load();
+    setBusy(false);
+    toast.success('All cached snapshots and history cleared');
+  }
+
+  async function onChangeTtl(hours: number) {
+    setBusy(true);
+    await saveRetentionSettings({...stats!.settings, snapshotTtlHours: hours});
+    await load();
+    setBusy(false);
+    toast.success(`Snapshot expiry set to ${hours >= 24 ? `${hours / 24}d` : `${hours}h`}`);
+  }
+
+  async function onChangeBudget(mb: number) {
+    setBusy(true);
+    await saveRetentionSettings({...stats!.settings, budgetBytes: mb * 1024 * 1024});
+    await load();
+    setBusy(false);
+    toast.success(`Offline cache limit set to ${mb} MB`);
+  }
+
+  return <Panel title="Offline cache & PWA" sub="Sanitized read-only cache stored locally in this browser (no tokens, passwords, logs, or file trees)"
+    action={<Pill on={stats.swActive}>{stats.swActive ? 'Offline ready' : 'Online only'}</Pill>}>
+    <div className="feature-list">
+      <div className="feature-row">
+        <span className="feature-icon"><HardDrive size={16} /></span>
+        <div style={{flex: 1}}>
+          <strong>{bytes(stats.totalBytes)} used of {bytes(stats.budgetBytes)} limit ({pct}%)</strong>
+          <small>App assets: {bytes(stats.assetBytes)} · Snapshots: {bytes(stats.snapshotBytes)} · History ({stats.rollupCount} buckets): {bytes(stats.rollupBytes)}</small>
+          <small className="dim">Retains 1-min ({stats.settings.keep1mHours}h), 15-min ({stats.settings.keep15mDays}d), hourly ({stats.settings.keep1hDays}d), and daily ({stats.settings.keep1dDays}d) rollups. Oldest history prunes automatically.</small>
+        </div>
+      </div>
+      <div className="feature-row" style={{flexWrap: 'wrap', gap: 10}}>
+        <div style={{display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', flex: 1}}>
+          <label style={{fontSize: 12.5, color: 'var(--text-2)', display: 'inline-flex', alignItems: 'center', gap: 6}}>
+            Snapshot expiry
+            <select className="button small" disabled={busy} value={stats.settings.snapshotTtlHours}
+              onChange={e => void onChangeTtl(Number(e.target.value))}>
+              <option value={12}>12 hours</option>
+              <option value={24}>24 hours</option>
+              <option value={72}>3 days</option>
+              <option value={168}>7 days</option>
+            </select>
+          </label>
+          <label style={{fontSize: 12.5, color: 'var(--text-2)', display: 'inline-flex', alignItems: 'center', gap: 6}}>
+            Budget
+            <select className="button small" disabled={busy} value={Math.round(stats.settings.budgetBytes / (1024 * 1024))}
+              onChange={e => void onChangeBudget(Number(e.target.value))}>
+              <option value={5}>5 MB</option>
+              <option value={10}>10 MB</option>
+              <option value={25}>25 MB</option>
+            </select>
+          </label>
+        </div>
+        <div style={{display: 'flex', gap: 8, flexWrap: 'wrap'}}>
+          <button className="button small" disabled={busy || stats.rollupCount === 0} onClick={() => void onClearHistory()}>Clear history</button>
+          <button className="button small danger-outline" disabled={busy || (stats.snapshotBytes === 0 && stats.rollupBytes === 0)} onClick={() => void onClearAll()}>
+            <Trash2 size={13} /> Clear all data
+          </button>
+        </div>
+      </div>
+    </div>
   </Panel>;
 }
 
