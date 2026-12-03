@@ -3,6 +3,7 @@
 #
 # Required files before starting:
 #   ./secrets/truenas_api_key  (chmod 0600, contains only the TrueNAS API key)
+#   ./secrets/ts_authkey       (chmod 0600, contains only the Tailscale auth key)
 #   ./secrets/truenas_ca.crt   (optional: TrueNAS CA certificate for local HTTPS verification)
 #   ./serve-config.json        (included in this directory)
 
@@ -14,7 +15,7 @@ services:
     restart: unless-stopped
     environment:
       # Generate a reusable or one-off auth key in Tailscale Admin (tagged or user-owned).
-      - TS_AUTHKEY=${TS_AUTHKEY}
+      - TS_AUTHKEY=file:/run/secrets/ts_authkey
       - TS_STATE_DIR=/var/lib/tailscale
       - TS_USERSPACE=true
       - TS_SERVE_CONFIG=/config/serve-config.json
@@ -22,6 +23,7 @@ services:
       - tailscale_state:/var/lib/tailscale
       - serve_socket:/run/homebase
       - ./serve-config.json:/config/serve-config.json:ro
+      - ./secrets/ts_authkey:/run/secrets/ts_authkey:ro
 
   homebase-truenas:
     build:

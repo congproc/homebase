@@ -10,7 +10,7 @@ const name = `homebase-${version}`, out = path.join(root, 'release'), stage = pa
 
 execFileSync(process.execPath, [path.join(root, 'node_modules/vite/bin/vite.js'), 'build'], {cwd: root, stdio: 'inherit'});
 rmSync(stage, {recursive: true, force: true}); mkdirSync(stage, {recursive: true});
-for (const f of ['server', 'dist', 'system', 'truenas', 'install.sh', 'uninstall.sh', 'config.example.json', 'README.md', 'LICENSE'])
+for (const f of ['server', 'dist', 'system', 'truenas', 'install.sh', 'uninstall.sh', 'config.example.json', 'README.md', 'LICENSE', '.dockerignore'])
   cpSync(path.join(root, f), path.join(stage, f), {recursive: true, filter: src => !/__pycache__|\.pyc$|truenas\/secrets|truenas\/\.env/.test(src)});
 mkdirSync(path.join(stage, 'docs'), {recursive: true});
 for (const doc of ['TRUENAS-BRIDGE.md', 'MIGRATION-AND-ROLLBACK.md', 'THREAT-MODEL.md']) {

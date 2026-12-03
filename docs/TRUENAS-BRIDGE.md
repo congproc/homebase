@@ -32,12 +32,12 @@ The script:
 
 1. Checks that Docker and Docker Compose are available.
 2. Asks for the TrueNAS API key with hidden input and saves it to `truenas/secrets/truenas_api_key` (`0600`). The key is never echoed, logged, or passed on a command line.
-3. Asks for the Tailscale auth key (hidden), the TrueNAS web UI address, your Tailscale login, a display name, and optionally your existing Fleet address. These go into `truenas/.env` (`0600`), which Docker Compose reads.
+3. Asks for the Tailscale auth key with hidden input and saves it to `truenas/secrets/ts_authkey` (`0600`). It saves the TrueNAS web UI address, your Tailscale login, the display name, and the optional Fleet address to `truenas/.env` (`0600`).
 4. Optionally copies a TrueNAS CA certificate to `truenas/secrets/truenas_ca.crt` and mounts it (via the generated `truenas/secrets/compose.ca.yml`).
 5. Starts the Tailscale sidecar, detects the bridge address (`https://homebase-truenas.<your-tailnet>.ts.net:8443`), builds and starts the bridge, and waits up to about 60 seconds for it to become healthy.
 6. Prints the pairing QR code and link. Open Fleet on your phone, tap **Add**, and paste the link.
 
-Re-running is safe: saved keys and settings are kept and offered as defaults. Use `--reset-key` to replace the TrueNAS API key or `--reset-tailscale-key` to replace the Tailscale auth key.
+Re-running is safe: saved keys and settings are kept and offered as defaults. Setup migrates a Tailscale auth key from an older `truenas/.env` to the key file. Use `--reset-key` to replace the TrueNAS API key or `--reset-tailscale-key` to replace the Tailscale auth key.
 
 For unattended installs, use `--non-interactive` and pass key **files** (never the keys themselves):
 
@@ -55,12 +55,14 @@ Run `./truenas/setup.sh --help` for all options and environment variables (`HOME
 
 Use these steps if you prefer to configure the bridge by hand or deploy it as a TrueNAS Custom App.
 
-### 1. Create a scoped TrueNAS API key
+### 1. Create the TrueNAS API key and Tailscale auth key
 
 In the TrueNAS SCALE web UI:
 1. Open **Credentials → Users** (or your top-right account menu → **API Keys**).
 2. Create a dedicated read-only user/role if your TrueNAS version supports scoped API keys (24.10+ / 25.04+), or create an API key named `homebase-bridge`.
 3. Save the key into `truenas/secrets/truenas_api_key` with `chmod 600` (single line, no extra spaces).
+
+Generate a Tailscale auth key in the Tailscale admin console and save it into `truenas/secrets/ts_authkey` with `chmod 600` (single line, no extra spaces). If upgrading from an older deployment, move the key from `truenas/.env` and delete the `TS_AUTHKEY` line. The sidecar reads the key from a read-only mount of the file.
 
 ### 2. Pin the TrueNAS certificate (if using a local/self-signed CA)
 
@@ -82,7 +84,6 @@ npm run build
 Configure environment variables (e.g. in `truenas/.env` or TrueNAS Custom App environment settings):
 
 ```env
-TS_AUTHKEY=tskey-auth-...
 HOMEBASE_DISPLAY_NAME=truenas-scale
 HOMEBASE_TAILSCALE_ORIGIN=https://homebase-truenas.<your-tailnet>.ts.net:8443
 HOMEBASE_TAILSCALE_LOGIN=you@example.com
@@ -98,6 +99,8 @@ Start the stack:
 ```sh
 docker compose -f truenas/docker-compose.yml up -d --build
 ```
+
+After replacing either key or the pinned CA, add `--force-recreate` to the command so the containers pick up the updated mounts.
 
 The `tailscale` sidecar reads [serve-config.json](../truenas/serve-config.json), provisions a real Tailscale TLS certificate for `homebase-truenas.<your-tailnet>.ts.net`, and proxies HTTPS port `8443` to `unix:/run/homebase/serve.sock`.
 

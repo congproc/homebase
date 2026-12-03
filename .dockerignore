@@ -1,0 +1,10 @@
+.git
+node_modules
+release/
+.omc/
+error/
+logo_image/
+apple/
+docs/handoffs/
+truenas/.env
+truenas/secrets/
