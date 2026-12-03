@@ -9,6 +9,7 @@ import {createFleetOrigins} from './fleet-origins.mjs';
 import {loadIdentity} from './identity.mjs';
 import {buildPairingUrl} from './pair.mjs';
 import {prepareServeSocket, listenServeSocket} from './serve-socket.mjs';
+import {createSetup} from './setup.mjs';
 import {getPowerState, savePowerSettings} from './services.mjs';
 import {getTraffic, updateControl} from './traffic.mjs';
 import {checkAlerts, getAlerts, unreadAlerts, updateAlerts} from './alerts.mjs';
@@ -271,7 +272,7 @@ async function handlePost(pathname, p) {
   await collect({refreshDocker: kind === 'docker'}); return {output: r.output};
 }
 
-const POST_PATHS = new Set(V1_POST.filter(suffix => suffix !== 'fleet/origins').map(suffix => `/api/${suffix}`));
+const POST_PATHS = new Set(V1_POST.filter(suffix => suffix !== 'fleet/origins' && suffix !== 'setup').map(suffix => `/api/${suffix}`));
 
 function checkToken(headers) {
   const supplied = Buffer.from(String(headers['x-server-token'] || '')), expected = Buffer.from(token);
@@ -294,8 +295,35 @@ async function readBody(req) {
   catch { return {ok: false, status: 400, code: 'bad_request', message: 'Invalid JSON'}; }
 }
 
-const discovery = createDiscovery({enabled: config.discovery.enabled, remoteOrigin: config.tailscale.origin});
+const liveTailscale = {origin: config.tailscale.origin, login: config.tailscale.login};
+let serveServer = null;
+const discovery = createDiscovery({enabled: config.discovery.enabled, remoteOrigin: liveTailscale.origin});
 const fleetOrigins = createFleetOrigins({configPath: CONFIG_PATH, initialOrigins: config.access.allowedOrigins});
+const currentPairingUrl = targetOrigin => {
+  const endpoint = liveTailscale.origin ?? null;
+  if (!identity || !endpoint) return null;
+  try {
+    return buildPairingUrl({hostId: identity.hostId, displayName: identity.displayName, endpoint}, targetOrigin ?? fleetOrigins.list()[0] ?? endpoint);
+  } catch {
+    return null;
+  }
+};
+const setup = createSetup({
+  root: ROOT,
+  configPath: CONFIG_PATH,
+  socketPath: config.tailscale.socket,
+  powerHelper: config.powerHelper,
+  getRootIntegration: async () => (await updateStatus()).rootIntegration,
+  getCurrentTailscale: () => liveTailscale,
+  onTailscaleConfigured: async ({origin, login}) => {
+    liveTailscale.origin = origin;
+    liveTailscale.login = login;
+    record(`Tailscale remote access enabled: ${origin}`);
+    if (!serveServer?.listening) await startServe();
+  },
+  getFleetOrigins: () => fleetOrigins.list(),
+  getPairingUrl: () => currentPairingUrl(),
+});
 const v1 = createV1Router({
   identity, agentVersion: VERSION, platform: PLATFORM,
   features: () => snapshot?.features ?? resolveFeatures(detectFeatures({...featureConfig, which: {}}), config.features),
@@ -315,38 +343,22 @@ const v1 = createV1Router({
   },
   discovery: opts => discovery.list(opts),
   fleetOrigins: {
-    get: async () => {
-      const origins = fleetOrigins.list();
-      const endpoint = config.tailscale.origin ?? null;
-      let pairingUrl = null;
-      if (identity && endpoint) {
-        try {
-          pairingUrl = buildPairingUrl({hostId: identity.hostId, displayName: identity.displayName, endpoint}, origins[0] ?? endpoint);
-        } catch {}
-      }
-      return {origins, endpoint, pairingUrl};
-    },
+    get: async () => ({origins: fleetOrigins.list(), endpoint: liveTailscale.origin ?? null, pairingUrl: currentPairingUrl()}),
     post: async payload => {
       if (payload?.action === 'add') {
         const {origin, origins} = await fleetOrigins.add(payload.origin);
         record(`Fleet origin allowed: ${origin}`);
-        const endpoint = config.tailscale.origin ?? null;
-        let pairingUrl = null;
-        if (identity && endpoint) {
-          try {
-            pairingUrl = buildPairingUrl({hostId: identity.hostId, displayName: identity.displayName, endpoint}, origin);
-          } catch {}
-        }
-        return {origins, endpoint, pairingUrl};
+        return {origins, endpoint: liveTailscale.origin ?? null, pairingUrl: currentPairingUrl(origin)};
       }
       if (payload?.action === 'remove') {
         const {origin, origins} = await fleetOrigins.remove(payload.origin);
         record(`Fleet origin removed: ${origin}`);
-        return {origins, endpoint: config.tailscale.origin ?? null};
+        return {origins, endpoint: liveTailscale.origin ?? null};
       }
       throw new Error('Unsupported action');
     },
   },
+  setup,
   legacyPost: handlePost,
   checkToken,
   authorize,
@@ -373,7 +385,15 @@ async function handle(req, res, transport) {
     return body;
   };
   try {
-    const access = requestAccess(req.headers, {transport, uid: transport === 'tcp' ? await socketUid(req.socket) : undefined, pathname, method, allowedOrigins});
+    const access = requestAccess(req.headers, {
+      transport,
+      uid: transport === 'tcp' ? await socketUid(req.socket) : undefined,
+      pathname,
+      method,
+      remoteOrigin: liveTailscale.origin,
+      owner: liveTailscale.login,
+      allowedOrigins,
+    });
     if (!access.allowed) {
       attemptedLogin = access.attemptedLogin;
       return reply(403, isV1 ? errorEnvelope(v1Host, 'forbidden', access.error) : {error: access.error});
@@ -381,7 +401,7 @@ async function handle(req, res, transport) {
     actor = access.actor;
     if (preflight) return res.writeHead(204, SECURITY_HEADERS).end();
     if (pathname === '/api' || pathname.startsWith('/api/')) {
-      if (!((method === 'GET' || method === 'OPTIONS') && (FLEET_READ_PATHS.includes(pathname) || pathname === '/api/v1/discovery' || pathname === '/api/v1/fleet/origins'))) await markViewed();
+      if (!((method === 'GET' || method === 'OPTIONS') && (FLEET_READ_PATHS.includes(pathname) || pathname === '/api/v1/discovery' || pathname === '/api/v1/fleet/origins' || pathname === '/api/v1/setup'))) await markViewed();
       if (isV1) {
         const {status, body} = await v1.handle({method, pathname, url, headers: req.headers, readBody: readRequestBody, actor});
         return reply(status, body);
@@ -407,7 +427,7 @@ async function handle(req, res, transport) {
       }
     }
     if (pathname === '/fleet' || pathname === '/fleet.html') {
-      const connectSrc = fleetConnectSrc({remoteOrigin: config.tailscale.origin, transport});
+      const connectSrc = fleetConnectSrc({remoteOrigin: liveTailscale.origin, transport});
       return await serveStatic(res, req, '/fleet.html', {'Content-Security-Policy': contentSecurityPolicy(connectSrc)});
     }
     await serveStatic(res, req, url.pathname);
@@ -428,11 +448,13 @@ async function handle(req, res, transport) {
 }
 
 async function startServe() {
+  if (serveServer?.listening) return;
   const serve = http.createServer((req, res) => handle(req, res, 'serve'));
   const logError = e => console.error(`Homebase: Tailscale socket unavailable: ${e.message.replace(/[\r\n]+/g, ' ')}`);
   try {
     const socketPath = await prepareServeSocket(config.tailscale.socket);
     await listenServeSocket(serve, socketPath);
+    serveServer = serve;
     const {dev, ino} = lstatSync(socketPath);
     const removeSocket = () => {
       try {

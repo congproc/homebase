@@ -176,14 +176,14 @@ export function AddMachineForm({
   }
 
   return <form className="add-form" onSubmit={submit}>
-    <label htmlFor="fleet-address">Machine name, address, or pairing link</label>
+    <label htmlFor="fleet-address">Machine name</label>
     {expectedPairing && <p className="pairing-banner">
-      Pairing <strong>{expectedPairing.displayName}</strong> · expected host ID <code>{expectedPairing.hostId.slice(0, 8)}</code>
+      Connecting <strong>{expectedPairing.displayName}</strong> · ID <code>{expectedPairing.hostId.slice(0, 8)}</code>
     </p>}
     <input id="fleet-address" type="text" autoFocus inputMode="url" enterKeyHint="go" autoCapitalize="none"
       autoComplete="off" autoCorrect="off" spellCheck={false}
       aria-describedby="fleet-address-help fleet-address-status" aria-invalid={Boolean(error || failure)}
-      placeholder="nas or nas.tailnet.ts.net:8443" value={input} disabled={checking} onChange={event => {
+      placeholder="e.g. nas or laptop" value={input} disabled={checking} onChange={event => {
         setInput(event.target.value);
         setExpectedPairing(null);
         setVerified(null);
@@ -192,42 +192,45 @@ export function AddMachineForm({
         setCopied(false);
       }} />
     <p id="fleet-address-help" className="field-help">
-      Short names like <code>nas</code> expand automatically on this tailnet, or paste a <code>homebase pair</code> link.
+      Enter your computer’s name on Tailscale (like <code>nas</code>), or paste a pairing link.
     </p>
     <div id="fleet-address-status" aria-live="polite">
       {verified && !verified.endpointMoveFrom && <p className="verified">
-        <CheckIcon /> Found <strong>{verified.displayName}</strong> · host ID <code>{verified.hostId.slice(0, 8)}</code>
+        <CheckIcon /> Found <strong>{verified.displayName}</strong> · ID <code>{verified.hostId.slice(0, 8)}</code>
       </p>}
       {verified?.endpointMoveFrom && <p className="verified">
-        <CheckIcon /> Same host <strong>{verified.displayName}</strong> (<code>{verified.hostId.slice(0, 8)}</code>) moved from <code>{verified.endpointMoveFrom}</code>
+        <CheckIcon /> Same machine <strong>{verified.displayName}</strong> moved from <code>{verified.endpointMoveFrom}</code>
       </p>}
       {error && <p className="form-error">{error}</p>}
       {failure?.state === 'cant-reach' && <>
-        <p className="form-error">Can’t reach {failure.address}.</p>
+        <p className="form-error">Couldn’t connect to {failure.address.split('.')[0]} yet.</p>
         <div className="quick-connect-box">
-          <p><strong>Fastest (from this browser):</strong> open that machine to allow this Fleet page in one tap — no SSH or restart needed.</p>
+          <p>Tap below to open <strong>{failure.address.split('.')[0]}</strong> and approve this Fleet page in one tap — no terminal needed.</p>
           <a className="button primary connect-link" href={buildAllowLink(failure.address, location.origin)}>
-            Allow on {failure.address.split('.')[0]} →
+            Connect {failure.address.split('.')[0]} →
           </a>
         </div>
-        <p className="field-help">Or install / upgrade &amp; allow in one command on that machine:</p>
-        <div className="origin-entry">
-          <code>{installCommand}</code>
-          {typeof navigator.clipboard?.writeText === 'function' &&
-            <button type="button" className="text-button" onClick={() => copy('install', installCommand)}>{copied === 'install' ? 'Copied' : 'Copy'}</button>}
-        </div>
-        <p className="field-help">Already on 2.3+? Run via SSH:</p>
-        <div className="origin-entry">
-          <code>{cliCommand}</code>
-          {typeof navigator.clipboard?.writeText === 'function' &&
-            <button type="button" className="text-button" onClick={() => copy('cmd', cliCommand)}>{copied === 'cmd' ? 'Copied' : 'Copy'}</button>}
-        </div>
-        <p className="field-help">Or add to config.json (Homebase 2.1):</p>
-        <div className="origin-entry">
-          <code>{snippet}</code>
-          {typeof navigator.clipboard?.writeText === 'function' &&
-            <button type="button" className="text-button" onClick={() => copy('json', snippet)}>{copied === 'json' ? 'Copied' : 'Copy'}</button>}
-        </div>
+        <details className="advanced-box">
+          <summary>Advanced: terminal or manual setup</summary>
+          <p className="field-help">Installing or upgrading on a new Linux machine? Run once:</p>
+          <div className="origin-entry">
+            <code>{installCommand}</code>
+            {typeof navigator.clipboard?.writeText === 'function' &&
+              <button type="button" className="text-button" onClick={() => copy('install', installCommand)}>{copied === 'install' ? 'Copied' : 'Copy'}</button>}
+          </div>
+          <p className="field-help">Already installed? Run via SSH:</p>
+          <div className="origin-entry">
+            <code>{cliCommand}</code>
+            {typeof navigator.clipboard?.writeText === 'function' &&
+              <button type="button" className="text-button" onClick={() => copy('cmd', cliCommand)}>{copied === 'cmd' ? 'Copied' : 'Copy'}</button>}
+          </div>
+          <p className="field-help">Or add to config.json:</p>
+          <div className="origin-entry">
+            <code>{snippet}</code>
+            {typeof navigator.clipboard?.writeText === 'function' &&
+              <button type="button" className="text-button" onClick={() => copy('json', snippet)}>{copied === 'json' ? 'Copied' : 'Copy'}</button>}
+          </div>
+        </details>
       </>}
       {failure?.state === 'not-authorized' && <p className="form-error">No access: {failureNote(failure)}</p>}
       {failure?.state === 'not-compatible' && <p className="form-error">Not compatible (HTTP {failure.status}): {failureNote(failure)}</p>}

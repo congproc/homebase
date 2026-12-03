@@ -1,10 +1,167 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
-import {AlertTriangle, ArrowUpRight, BarChart3, Box, Check, Copy, Download, Gauge, Plug, Power, RefreshCw, RotateCw, ShieldCheck, Terminal, Zap} from 'lucide-react';
+import {AlertTriangle, ArrowUpRight, BarChart3, Box, Check, Download, Gauge, Globe, Lock, Plug, Power, RefreshCw, RotateCw, ShieldCheck, Terminal, Zap} from 'lucide-react';
 import {toast} from 'sonner';
 import {Dialog, DialogContent, DialogDescription, DialogTitle, useConfirm} from './components/ui';
 import {Panel, Pill, Skeleton} from './components/panels';
-import {ago, apiPost, copyText, getCached, setCached} from './lib/format';
+import {ago, apiPost, getCached, setCached} from './lib/format';
 import type {FeatureId, Features} from './lib/types';
+
+type SetupState = {
+  username: string;
+  retryAfter: number;
+  power: {installed: boolean; outdated: string[]; ready: boolean};
+  tailscale: {installed: boolean; loggedIn: boolean; host: string | null; login: string | null; serveConfigured: boolean; origin: string | null; port: number; ready: boolean; error: string | null};
+  fleet: {origins: string[]; endpoint: string | null; pairingUrl: string | null};
+};
+
+let cachedHostId: string | null = null;
+async function getHostId(): Promise<string> {
+  if (cachedHostId) return cachedHostId;
+  const r = await fetch('/api/v1/identity', {cache: 'no-store'});
+  if (!r.ok) throw Error('Could not verify host identity');
+  const j = await r.json() as {hostId?: string};
+  if (!j.hostId) throw Error('Host identity unavailable');
+  cachedHostId = j.hostId;
+  return j.hostId;
+}
+
+async function runSetupAction(token: string, action: 'power' | 'tailscale', password: string): Promise<SetupState> {
+  const hostId = await getHostId();
+  const r = await fetch('/api/v1/setup', {
+    method: 'POST',
+    cache: 'no-store',
+    headers: {'Content-Type': 'application/json', 'X-Server-Token': token, 'X-Homebase-Host': hostId},
+    body: JSON.stringify({action, password}),
+  });
+  const j = await r.json().catch(() => null) as {data?: SetupState; error?: {message?: string}} | null;
+  if (!r.ok || !j?.data) throw Error(j?.error?.message || `Setup failed (HTTP ${r.status})`);
+  return j.data;
+}
+
+function SetupPasswordDialog({open, action, user, retryAfter = 0, token, onClose, onDone}: {
+  open: boolean;
+  action: 'power' | 'tailscale';
+  user?: string;
+  retryAfter?: number;
+  token?: string;
+  onClose: () => void;
+  onDone: (next: SetupState) => void;
+}) {
+  const [password, setPassword] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (open) { setPassword(''); setError(''); } }, [open, action]);
+  useEffect(() => { if (error && !busy) input.current?.focus(); }, [error, busy]);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token || !password) return;
+    setBusy(true); setError('');
+    try {
+      const next = await runSetupAction(token, action, password);
+      setPassword('');
+      onDone(next);
+      onClose();
+    } catch (err) {
+      setPassword('');
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const isPower = action === 'power';
+  return <Dialog open={open} onOpenChange={o => { if (!o && !busy) onClose(); }}><DialogContent>
+    <DialogTitle>{isPower ? 'Enable admin & power controls' : 'Enable private phone access'}</DialogTitle>
+    <DialogDescription asChild><div className="confirm-body">
+      {isPower
+        ? <p>Installs Homebase’s restricted admin helper so you can schedule sleep, control system services, check disk health, and restart or power off from the dashboard.</p>
+        : <p>Turns on private Tailscale HTTPS access for this machine right now — no terminal commands or restart needed.</p>}
+    </div></DialogDescription>
+    <form className="dialog-form" onSubmit={submit}>
+      <label htmlFor="setup-password">Password for <span className="mono">{user || 'this machine'}</span></label>
+      <input ref={input} id="setup-password" type="password" autoComplete="current-password" autoFocus
+        value={password} onChange={e => { setPassword(e.target.value); setError(''); }} disabled={busy}
+        aria-invalid={!!error} aria-describedby="setup-password-help" />
+      <p id="setup-password-help" className={error ? 'form-help form-error' : 'form-help'} aria-live="assertive">
+        {error || (retryAfter ? `Too many wrong passwords. Try again in ${Math.ceil(retryAfter / 60)} min.` : null) || 'Your login password on this server. Checked once and never saved.'}
+      </p>
+      <div className="dialog-actions">
+        <button type="button" className="button" onClick={onClose} disabled={busy}>Cancel</button>
+        <button className="button primary" disabled={busy || !password}>
+          {busy ? 'Setting up…' : isPower ? 'Enable controls' : 'Enable phone access'}
+        </button>
+      </div>
+    </form>
+  </DialogContent></Dialog>;
+}
+
+/* ---------- SetupPanel ---------- */
+export function SetupPanel({token, user}: {token?: string; user?: string}) {
+  const [s, setS] = useState<SetupState | null>(null);
+  const [dialog, setDialog] = useState<'power' | 'tailscale' | null>(null);
+  const load = useCallback(async () => {
+    try {
+      const r = await fetch('/api/v1/setup', {cache: 'no-store'});
+      if (!r.ok) return;
+      const j = await r.json() as {data?: SetupState};
+      if (j.data) setS(j.data);
+    } catch { /* unavailable */ }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  if (!s) return null;
+
+  const powerOutdated = s.power.installed && s.power.outdated.length > 0;
+  return <Panel title="Setup & access" sub="Everything you need to control this machine and open it from your phone — no terminal required">
+    <div className="feature-list">
+      <div className="feature-row">
+        <span className="feature-icon"><ShieldCheck size={16} /></span>
+        <div>
+          <strong>Admin &amp; power controls</strong>
+          <small>{s.power.ready
+            ? 'Sleep scheduling, system services, SMART health, and restart/power off are ready.'
+            : powerOutdated
+              ? 'Admin scripts need a quick refresh after your recent update.'
+              : 'Enables sleep scheduling, system services, SMART health, and restart/power off.'}</small>
+        </div>
+        {s.power.ready
+          ? <Pill on>Ready</Pill>
+          : <button className="button small primary" disabled={!token} onClick={() => setDialog('power')}>
+              <Lock size={13} /> {powerOutdated ? 'Refresh with password' : 'Set up with password'}
+            </button>}
+      </div>
+      <div className="feature-row">
+        <span className="feature-icon"><Globe size={16} /></span>
+        <div>
+          <strong>Private phone access (Tailscale)</strong>
+          <small>{s.tailscale.ready && s.tailscale.origin
+            ? <>Active at <a href={s.tailscale.origin} target="_blank" rel="noreferrer">{s.tailscale.origin}</a> · <a href={`${s.tailscale.origin}/fleet`}>Open Fleet</a></>
+            : s.tailscale.loggedIn
+              ? `Ready to turn on at https://${s.tailscale.host}:${s.tailscale.port}`
+              : s.tailscale.error || 'Sign in to Tailscale on this machine to open Homebase from your phone.'}</small>
+        </div>
+        {s.tailscale.ready
+          ? <Pill on>Active</Pill>
+          : s.tailscale.loggedIn
+            ? <button className="button small primary" disabled={!token} onClick={() => setDialog('tailscale')}>
+                <Lock size={13} /> Enable access
+              </button>
+            : <Pill on={false}>Unavailable</Pill>}
+      </div>
+    </div>
+    <SetupPasswordDialog
+      open={dialog !== null}
+      action={dialog ?? 'power'}
+      user={user || s.username}
+      retryAfter={s.retryAfter}
+      token={token}
+      onClose={() => setDialog(null)}
+      onDone={next => {
+        setS(next);
+        toast.success(dialog === 'power' ? 'Admin & power controls are ready' : `Phone access enabled at ${next.tailscale.origin}`);
+      }}
+    />
+  </Panel>;
+}
 
 /* ---------- FeaturesPanel ---------- */
 const FINFO: Record<FeatureId, {name: string; icon: React.ElementType; where: string; enable: string}> = {
@@ -40,6 +197,7 @@ const MCOPY: Record<MAction, {title: string; verb: string; busy: string}> = {
 export function MachinePower({token, hostname, user}: {token?: string; hostname?: string; user?: string}) {
   const [m, setM] = useState<Machine | null>(() => getCached<Machine>('/api/machine'));
   const [action, setAction] = useState<MAction | null>(null);
+  const [setupOpen, setSetupOpen] = useState(false);
   const [password, setPassword] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const opener = useRef<HTMLButtonElement | null>(null), input = useRef<HTMLInputElement>(null);
   useEffect(() => { if (error && !busy) input.current?.focus(); }, [error, busy]);
@@ -59,7 +217,19 @@ export function MachinePower({token, hostname, user}: {token?: string; hostname?
   return <div className="machine-power">
     <button className="button small" disabled={disabled} title={title ?? 'Restart the server'} onClick={e => open('reboot', e)}><RotateCw size={13} /> Restart</button>
     <button className="button small danger-outline" disabled={disabled} title={title ?? 'Power off the server'} onClick={e => open('poweroff', e)}><Power size={13} /> Power off</button>
-    {!m.control && <button className="button small machine-setup" aria-label="Needs admin setup: copy the setup command" onClick={() => copyText(m.setupCommand, 'Setup command copied')}><Copy size={13} /> <span>Needs admin setup</span></button>}
+    {!m.control && <button className="button small machine-setup" onClick={() => setSetupOpen(true)}><Lock size={13} /> <span>Set up controls</span></button>}
+    <SetupPasswordDialog
+      open={setupOpen}
+      action="power"
+      user={user}
+      retryAfter={m.retryAfter}
+      token={token}
+      onClose={() => setSetupOpen(false)}
+      onDone={() => {
+        setM(prev => prev ? setCached('/api/machine', {...prev, control: true}) : prev);
+        toast.success('Admin & power controls are ready');
+      }}
+    />
     <Dialog open={!!action} onOpenChange={o => !o && close()}><DialogContent onCloseAutoFocus={e => { e.preventDefault(); opener.current?.focus(); }}>
       <DialogTitle>{c?.title}</DialogTitle>
       <DialogDescription asChild><div className="confirm-body">{action === 'reboot'
@@ -84,9 +254,9 @@ type UpdateState = {
   job: {state: 'downloading' | 'installing' | 'done' | 'failed'; version: string; at: number; error?: string; log?: string} | null;
   rootIntegration: {installed: boolean; outdated: string[]; command?: string};
 };
-export function UpdatePanel({token, now, autoStart = 0}: {token?: string; now: number; autoStart?: number}) {
+export function UpdatePanel({token, user, now, autoStart = 0}: {token?: string; user?: string; now: number; autoStart?: number}) {
   const ask = useConfirm();
-  const [u, setU] = useState<UpdateState | null>(() => getCached<UpdateState>('/api/update')), [busy, setBusy] = useState<'check' | 'apply' | null>(null), [waitingFor, setWaitingFor] = useState<string | null>(null);
+  const [u, setU] = useState<UpdateState | null>(() => getCached<UpdateState>('/api/update')), [busy, setBusy] = useState<'check' | 'apply' | null>(null), [waitingFor, setWaitingFor] = useState<string | null>(null), [refreshOpen, setRefreshOpen] = useState(false);
   const startedFrom = useRef<string | null>(null), handled = useRef(0);
   const load = useCallback(async () => {
     try {
@@ -139,10 +309,21 @@ export function UpdatePanel({token, now, autoStart = 0}: {token?: string; now: n
       {job?.state === 'failed' && !updating && <div className="update-note"><AlertTriangle size={14} /><div><strong>{job.error || 'The update failed.'}</strong>{job.log && <pre>{job.log}</pre>}</div></div>}
       {u.available && u.latest?.notes && !updating && <details className="update-notes"><summary>What’s new in {u.latest.version}</summary><pre>{u.latest.notes}</pre></details>}
       {u.rootIntegration.installed && (u.rootIntegration.outdated.length
-        ? <div className="update-note"><ShieldCheck size={14} /><div><strong>Sleep & power scripts need a refresh</strong>
-            <span>The root-installed {u.rootIntegration.outdated.join(', ')} differ from this version. Run once (asks for your password):</span>
-            <span className="update-cmd"><code>{u.rootIntegration.command}</code><button className="icon-button" aria-label="Copy command" onClick={() => copyText(u.rootIntegration.command!)}><Copy size={13} /></button></span></div></div>
-        : <div className="update-ok"><Check size={13} /> Sleep & power scripts match this version</div>)}
+        ? <div className="update-note"><ShieldCheck size={14} /><div><strong>Sleep &amp; power scripts need a refresh</strong>
+            <span>Your update included newer power scripts ({u.rootIntegration.outdated.join(', ')}). Refresh them right here with your password.</span>
+            <button className="button small primary" style={{marginTop: 6}} disabled={!token} onClick={() => setRefreshOpen(true)}><Lock size={13} /> Refresh with password</button></div></div>
+        : <div className="update-ok"><Check size={13} /> Sleep &amp; power scripts match this version</div>)}
     </div>
+    <SetupPasswordDialog
+      open={refreshOpen}
+      action="power"
+      user={user}
+      token={token}
+      onClose={() => setRefreshOpen(false)}
+      onDone={() => {
+        toast.success('Sleep & power scripts updated');
+        void load();
+      }}
+    />
   </Panel>;
 }

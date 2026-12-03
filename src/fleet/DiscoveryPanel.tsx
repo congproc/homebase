@@ -113,12 +113,12 @@ export function DiscoveryPanel({
     void navigator.clipboard?.writeText(cliCommand).then(() => setCopied(true), () => {});
   }
 
-  return <section className="panel-card" aria-label="Discover machines on tailnet">
+  return <section className="panel-card" aria-label="Find machines on Tailscale">
     <div className="panel-header">
       <div>
-        <h2>Find machines on tailnet</h2>
+        <h2>Find machines</h2>
         <p className="field-help">
-          {tailnet ? `Checking peers on ${tailnet} directly from this browser.` : 'Reading peers from local Tailscale status.'}
+          {tailnet ? `Checking your computers on Tailscale.` : 'Looking up your computers on Tailscale.'}
         </p>
       </div>
       <div className="panel-header-actions">
@@ -189,26 +189,29 @@ export function DiscoveryPanel({
 
     {onlineUnreached.length > 0 && <div className="discovery-footnote">
       <p className="field-help">
-        Online peers that haven’t allowed this Fleet page yet (or don’t run Homebase):
+        Online computers not connected to this Fleet page yet:
       </p>
       <ul className="discovery-list">
         {onlineUnreached.map(candidate => (
           <li key={candidate.dnsName} className="discovery-item">
             <div className="discovery-meta">
               <strong>{candidate.name}</strong>
-              <span className="discovery-sub"><code>{candidate.addresses[0]}</code> · {candidate.os}</span>
+              <span className="discovery-sub">{candidate.os}</span>
             </div>
             <a className="button connect-link" href={buildAllowLink(candidate.addresses[0], location.origin)}>
-              Allow →
+              Connect →
             </a>
           </li>
         ))}
       </ul>
-      <div className="origin-entry">
-        <code>{cliCommand}</code>
-        {typeof navigator.clipboard?.writeText === 'function' &&
-          <button type="button" className="text-button" onClick={copySnippet}>{copied ? 'Copied' : 'Copy'}</button>}
-      </div>
+      <details className="advanced-box">
+        <summary>Advanced: terminal command</summary>
+        <div className="origin-entry">
+          <code>{cliCommand}</code>
+          {typeof navigator.clipboard?.writeText === 'function' &&
+            <button type="button" className="text-button" onClick={copySnippet}>{copied ? 'Copied' : 'Copy'}</button>}
+        </div>
+      </details>
     </div>}
 
     {phase === 'done' && offlineCount > 0 && <p className="field-help">

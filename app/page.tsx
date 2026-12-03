@@ -11,6 +11,7 @@ const PowerPanel = lazy(() => import('../src/PowerPanel'));
 const EnergyPanel = lazy(() => import('../src/EnergyPanel'));
 const PowerProfilePanel = lazy(() => import('../src/PowerProfilePanel').then(m => ({default: m.PowerProfilePanel})));
 const AdvisorPanel = lazy(() => import('../src/PowerProfilePanel').then(m => ({default: m.AdvisorPanel})));
+const SetupPanel = lazy(() => import('../src/HostPanels').then(m => ({default: m.SetupPanel})));
 const FeaturesPanel = lazy(() => import('../src/HostPanels').then(m => ({default: m.FeaturesPanel})));
 const MachinePower = lazy(() => import('../src/HostPanels').then(m => ({default: m.MachinePower})));
 const UpdatePanel = lazy(() => import('../src/HostPanels').then(m => ({default: m.UpdatePanel})));
@@ -285,7 +286,7 @@ function Home() {
           : <PowerPanel mode="services" token={d?.token} />)}</Suspense>}
         {page === 'AI & terminals' && <>{has('ai') && <Suspense fallback={pageFallback}><AiLimitsPanel now={now} refreshTick={refreshTick} /></Suspense>}{has('ai') && <AiPanel d={d} detailed busy={busy} pending={pending} onAgent={agentAction} />}{has('ai') && !!d?.models.length && <ModelsPanel d={d} />}{has('tmux') && <TmuxPanel d={d} now={now} busy={busy} pending={pending} onOpen={n => action('tmux', n, 'capture')} onCreate={() => setCreating(true)} onKill={killSession} />}</>}
         {page === 'Power' && <Suspense fallback={pageFallback}>{tab === 'usage' && <EnergyPanel live={d?.energy} />}{tab === 'save' && <><PowerProfilePanel token={d?.token} now={now} /><AdvisorPanel go={setPage} /></>}{tab === 'sleep' && <PowerPanel mode="settings" token={d?.token} />}</Suspense>}
-        {page === 'Host' && <><Suspense fallback={pageFallback}><UpdatePanel token={d?.token} now={now} autoStart={updateReq} /></Suspense><HostDetails d={d} uptime={uptime} /><Suspense fallback={null}><FeaturesPanel features={d?.features} /></Suspense></>}
+        {page === 'Host' && <><Suspense fallback={pageFallback}><SetupPanel token={d?.token} user={d?.user} /><UpdatePanel token={d?.token} user={d?.user} now={now} autoStart={updateReq} /></Suspense><HostDetails d={d} uptime={uptime} /><Suspense fallback={null}><FeaturesPanel features={d?.features} /></Suspense></>}
         <footer className="page-footer"><span><span className="tiny-dot" /> {error ? 'Readings may be stale' : 'Direct from your machine. No cloud required.'}</span>
           <span className="hide-sm">Press <kbd>1</kbd>–<kbd>{pages.length}</kbd> to switch pages · <kbd>R</kbd> to refresh</span></footer>
       </div>

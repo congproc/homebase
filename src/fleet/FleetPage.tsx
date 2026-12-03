@@ -8,7 +8,7 @@ import {ago, when} from './format.mjs';
 import {RegistryTransfer} from './RegistryTransfer';
 import {SharePanel} from './SharePanel';
 import {
-  addMachine, classify, clearSnapshot, diskLevel, isHostId, isStale, loadRegistry, loadSnapshots,
+  addMachine, buildAllowLink, classify, clearSnapshot, diskLevel, isHostId, isStale, loadRegistry, loadSnapshots,
   normalizeAddress, parseAllowOriginHash, parsePairingInput, POLL_MS, removeMachine, renameMachine,
   saveRegistry, saveSnapshot, STALE_MS, trustMachine, updateMachineEndpoint,
 } from './state.mjs';
@@ -279,6 +279,9 @@ function FleetCard({
       </>}
       {(status.state === 'cant-reach' || status.state === 'not-authorized' || status.state === 'not-compatible') &&
         <p className="card-note">{failureNote(status)}</p>}
+      {status.state === 'cant-reach' && address !== null && <div className="card-quick-action">
+        <a className="button connect-link" href={buildAllowLink(address, location.origin)}>Allow access →</a>
+      </div>}
     </div>
     {identityChanged && <div className="identity-change">
       <p>A different Homebase now answers at this address (host ID <code>{hostId?.slice(0, 8)}</code> → <code>{status.newHostId.slice(0, 8)}</code>). Trust it only if you reinstalled or replaced this machine.</p>
@@ -494,16 +497,16 @@ export function FleetPage() {
       <p>{pairNotice}</p>
       <button type="button" className="text-button" onClick={() => setPairNotice('')}>Dismiss</button>
     </div>}
-    {pendingAllow && <section className="panel-card allow-card" aria-label="Allow Fleet access">
-      <h2>Allow <code>{pendingAllow.label}</code> to see this machine?</h2>
+    {pendingAllow && <section className="panel-card allow-card" aria-label="Connect to Fleet">
+      <h2>Connect to <strong>{pendingAllow.label}</strong>?</h2>
       <p>
-        This adds <code>{pendingAllow.origin}</code> to <code>access.allowedOrigins</code> right away (no restart needed).
-        It grants read-only Fleet summary access; your Tailscale login and role still apply.
+        Lets your Fleet page on <strong>{pendingAllow.label}</strong> show this machine’s CPU, memory, and storage.
+        Your Tailscale login still protects access, and you can disconnect anytime under Share &amp; access.
       </p>
       {allowError && <p className="form-error">{allowError}</p>}
       <div className="form-actions">
         <button type="button" className="button primary" disabled={allowing} onClick={() => void confirmAllowOrigin()}>
-          {allowing ? 'Allowing…' : `Allow & return to ${pendingAllow.label}`}
+          {allowing ? 'Connecting…' : `Connect & go back to ${pendingAllow.label}`}
         </button>
         <button type="button" className="text-button" disabled={allowing} onClick={() => {
           setPendingAllow(null);
@@ -543,7 +546,7 @@ export function FleetPage() {
       })}
     </div>
     {!local && machines.length === 0 && panel === null &&
-      <p className="local-note">Add your other machines by tailnet address, scan a <code>homebase pair</code> QR code, or scan your tailnet below. Each machine needs <code>{location.origin}</code> in its access.allowedOrigins.</p>}
+      <p className="local-note">Tap <strong>Find machines</strong> to discover your other computers on Tailscale, or tap <strong>Add machine</strong> to enter a name.</p>}
     {!local && panel === null && <div className="fleet-actions">
       <button className="button add-machine" ref={addButtonRef} onClick={() => { setPendingPairing(null); setPanel('add'); }}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
@@ -551,9 +554,9 @@ export function FleetPage() {
         Add machine
       </button>
       <div className="secondary-actions">
-        <button type="button" className="button" onClick={() => setPanel('discover')}>Find on tailnet</button>
-        <button type="button" className="button" onClick={() => setPanel('share')}>Pair / Access</button>
-        <button type="button" className="button" onClick={() => setPanel('transfer')}>Import / Export</button>
+        <button type="button" className="button" onClick={() => setPanel('discover')}>Find machines</button>
+        <button type="button" className="button" onClick={() => setPanel('share')}>Share &amp; access</button>
+        <button type="button" className="button" onClick={() => setPanel('transfer')}>Backup</button>
       </div>
     </div>}
     {!local && panel === 'add' && <AddMachineForm

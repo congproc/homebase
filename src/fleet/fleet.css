@@ -202,6 +202,24 @@ p { margin: 0; }
 
 .last-seen, .card-note, .local-note { color: var(--text-2); line-height: 1.45; }
 .last-seen, .card-note { position: relative; z-index: 1; width: fit-content; margin-top: .45rem; font-size: .8rem; }
+.card-quick-action { position: relative; z-index: 1; margin-top: .65rem; }
+.advanced-box {
+  margin-top: .4rem;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  padding: .55rem .75rem;
+  background: var(--bg);
+}
+.advanced-box summary {
+  cursor: pointer;
+  font-size: .8rem;
+  font-weight: 500;
+  color: var(--text-2);
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+}
+.advanced-box[open] summary { margin-bottom: .5rem; }
 .last-seen.old { color: var(--amber); }
 .local-note { margin-bottom: .85rem; }
 .cards + .local-note { margin: 1rem 0 0; overflow-wrap: anywhere; }

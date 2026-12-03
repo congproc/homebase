@@ -11,7 +11,7 @@ const roles = ['viewer', 'operator', 'owner'];
 const gets = {
   viewer: ['status', 'power', 'energy', 'profile', 'advisor', 'desktop', 'machine', 'update', 'alerts', 'traffic', 'ai/limits', 'storage', 'identity', 'summary', 'discovery', 'capabilities'],
   operator: ['storage/trash', 'storage/cleanup', 'storage/item', 'storage/tree'],
-  owner: ['fleet/origins'],
+  owner: ['fleet/origins', 'setup'],
 };
 const posts = {
   operator: ['action', 'alerts', 'traffic/control', 'profile', 'power'],
@@ -20,6 +20,7 @@ const posts = {
 const actions = {
   update: {check: 'operator', apply: 'owner'},
   'fleet/origins': {add: 'owner', remove: 'owner'},
+  setup: {power: 'owner', tailscale: 'owner'},
   storage: {
     scan: 'operator', cancel: 'operator', cleanup: 'owner', 'delete-prepare': 'owner', delete: 'owner',
     'delete-prepare-many': 'owner', 'delete-many': 'owner', 'trash-restore': 'owner', 'trash-purge': 'owner',

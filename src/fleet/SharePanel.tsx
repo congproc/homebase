@@ -74,34 +74,54 @@ export function SharePanel({onClose}: {onClose: () => void}) {
     void navigator.clipboard?.writeText(text).then(() => setCopied(kind), () => {});
   }
 
-  return <section className="panel-card" aria-label="Pair this machine and manage allowed fleet origins">
+  return <section className="panel-card" aria-label="Share this machine and manage Fleet access">
     <div className="panel-header">
       <div>
-        <h2>Pair &amp; fleet access</h2>
-        <p className="field-help">Scan this QR from another phone or manage which Fleet pages can read this machine.</p>
+        <h2>Share &amp; access</h2>
+        <p className="field-help">Scan this code from your phone to add this machine, or manage which Fleet pages can see it.</p>
       </div>
       <button type="button" className="text-button" onClick={onClose}>Close</button>
     </div>
 
-    {loading && <p className="panel-status">Loading pairing info…</p>}
+    {loading && <p className="panel-status">Loading…</p>}
     {error && <p className="form-error">{error}</p>}
 
     {!loading && data && <>
       {data.pairingUrl && <div className="qr-box">
         <QrSvg value={data.pairingUrl} />
         <div className="qr-meta">
-          <p>Scan with your phone camera, or copy the secret-free pairing link into another Fleet page.</p>
+          <p>Point your phone camera here to add this machine to Fleet.</p>
           {typeof navigator.clipboard?.writeText === 'function' && (
             <button type="button" className="button" onClick={() => data.pairingUrl && copyText('pair', data.pairingUrl)}>
-              {copied === 'pair' ? 'Copied pairing link' : 'Copy pairing link'}
+              {copied === 'pair' ? 'Copied link' : 'Copy link'}
             </button>
           )}
         </div>
       </div>}
 
       <div className="origins-section">
-        <h3>Install &amp; connect another Linux machine</h3>
-        <p className="field-help">Run this once on another Linux machine to install Homebase, enable Tailscale Serve, and allow this Fleet page automatically:</p>
+        <h3>Connected Fleet pages</h3>
+        {data.origins.length === 0
+          ? <p className="field-help">No other Fleet pages are connected to this machine yet.</p>
+          : <ul className="discovery-list">
+            {data.origins.map(origin => (
+              <li key={origin} className="discovery-item">
+                <div className="discovery-meta">
+                  <strong>{new URL(origin).hostname.split('.')[0]}</strong>
+                  <span className="discovery-sub"><code>{origin}</code></span>
+                </div>
+                <button type="button" className="text-button" disabled={busyOrigin === origin}
+                  onClick={() => void removeOrigin(origin)}>
+                  {busyOrigin === origin ? 'Removing…' : 'Disconnect'}
+                </button>
+              </li>
+            ))}
+          </ul>}
+      </div>
+
+      <details className="advanced-box">
+        <summary>Setting up a brand-new Linux computer? Show install command</summary>
+        <p className="field-help">Run this once on a new Linux machine to install Homebase, turn on Tailscale access, and connect it to this Fleet page:</p>
         <div className="origin-entry">
           <code>{installCommand}</code>
           {typeof navigator.clipboard?.writeText === 'function' && (
@@ -110,24 +130,7 @@ export function SharePanel({onClose}: {onClose: () => void}) {
             </button>
           )}
         </div>
-      </div>
-
-      <div className="origins-section">
-        <h3>Allowed fleet origins</h3>
-        {data.origins.length === 0
-          ? <p className="field-help">No other Fleet pages are currently allowed to read this machine.</p>
-          : <ul className="discovery-list">
-            {data.origins.map(origin => (
-              <li key={origin} className="discovery-item">
-                <code className="discovery-sub">{origin}</code>
-                <button type="button" className="text-button" disabled={busyOrigin === origin}
-                  onClick={() => void removeOrigin(origin)}>
-                  {busyOrigin === origin ? 'Removing…' : 'Remove'}
-                </button>
-              </li>
-            ))}
-          </ul>}
-      </div>
+      </details>
     </>}
   </section>;
 }

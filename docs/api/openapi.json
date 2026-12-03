@@ -232,6 +232,103 @@
         }
       }
     },
+    "/api/v1/setup": {
+      "get": {
+        "operationId": "getSetupStatus",
+        "summary": "Get one-click setup status for admin helper and Tailscale remote access",
+        "description": "Same-origin owner-only endpoint reporting whether the restricted admin helper and private Tailscale Serve remote access are ready.",
+        "tags": [
+          "control"
+        ],
+        "x-homebase-role": "owner",
+        "responses": {
+          "200": {
+            "description": "Enveloped setup status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupStatusEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "runSetupAction",
+        "summary": "Install/refresh admin helper or enable Tailscale remote access with password verification",
+        "description": "Same-origin owner-only endpoint that runs allowlisted setup actions (power helper installation or Tailscale Serve private socket setup) after verifying the server account password with lockout protection.",
+        "tags": [
+          "control"
+        ],
+        "x-homebase-role": "owner",
+        "x-homebase-role-by-action": {
+          "power": "owner",
+          "tailscale": "owner"
+        },
+        "security": [
+          {
+            "ServerToken": [],
+            "HomebaseHost": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ServerTokenHeader"
+          },
+          {
+            "$ref": "#/components/parameters/HomebaseHostHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "Setup action payload (application/json, maximum 32768 bytes).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetupPostBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated enveloped setup status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupStatusEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/WrongHost"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/capabilities": {
       "get": {
         "operationId": "getCapabilities",
@@ -1985,6 +2082,71 @@
             "properties": {
               "data": {
                 "$ref": "#/components/schemas/FleetOrigins"
+              }
+            }
+          }
+        ]
+      },
+      "SetupPostBody": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["action"],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["power", "tailscale"]
+          },
+          "password": {
+            "type": "string",
+            "description": "Server account password, verified via PAM with lockout protection and never stored or logged."
+          }
+        }
+      },
+      "SetupStatus": {
+        "type": "object",
+        "required": ["username", "retryAfter", "power", "tailscale", "fleet"],
+        "properties": {
+          "username": {"type": "string"},
+          "retryAfter": {"type": "integer"},
+          "power": {
+            "type": "object",
+            "required": ["installed", "outdated", "ready"],
+            "properties": {
+              "installed": {"type": "boolean"},
+              "outdated": {"type": "array", "items": {"type": "string"}},
+              "ready": {"type": "boolean"}
+            }
+          },
+          "tailscale": {
+            "type": "object",
+            "required": ["installed", "loggedIn", "serveConfigured", "ready"],
+            "properties": {
+              "installed": {"type": "boolean"},
+              "loggedIn": {"type": "boolean"},
+              "host": {"type": ["string", "null"]},
+              "login": {"type": ["string", "null"]},
+              "serveConfigured": {"type": "boolean"},
+              "origin": {"type": ["string", "null"]},
+              "port": {"type": "integer"},
+              "ready": {"type": "boolean"},
+              "error": {"type": ["string", "null"]}
+            }
+          },
+          "fleet": {
+            "$ref": "#/components/schemas/FleetOrigins"
+          }
+        }
+      },
+      "SetupStatusEnvelope": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Envelope"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/SetupStatus"
               }
             }
           }
