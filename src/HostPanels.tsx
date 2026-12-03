@@ -73,19 +73,19 @@ function SetupPasswordDialog({open, action, user, retryAfter = 0, token, onClose
 
   const isPower = action === 'power';
   return <Dialog open={open} onOpenChange={o => { if (!o && !busy) onClose(); }}><DialogContent>
-    <DialogTitle>{isPower ? 'Enable admin & power controls' : 'Enable private phone access'}</DialogTitle>
+    <DialogTitle>{isPower ? 'Enable server controls' : 'Enable private phone access'}</DialogTitle>
     <DialogDescription asChild><div className="confirm-body">
       {isPower
-        ? <p>Installs Homebase’s restricted admin helper so you can schedule sleep, control system services, check disk health, and restart or power off from the dashboard.</p>
-        : <p>Turns on private Tailscale HTTPS access for this machine right now — no terminal commands or restart needed.</p>}
+        ? <p>Lets Homebase manage sleep schedules, restart services, check drive health, and restart or shut down this computer.</p>
+        : <p>Turns on private phone access over Tailscale right now — no terminal commands or restart needed.</p>}
     </div></DialogDescription>
     <form className="dialog-form" onSubmit={submit}>
-      <label htmlFor="setup-password">Password for <span className="mono">{user || 'this machine'}</span></label>
+      <label htmlFor="setup-password">Password for <span className="mono">{user || 'this computer'}</span></label>
       <input ref={input} id="setup-password" type="password" autoComplete="current-password" autoFocus
         value={password} onChange={e => { setPassword(e.target.value); setError(''); }} disabled={busy}
         aria-invalid={!!error} aria-describedby="setup-password-help" />
       <p id="setup-password-help" className={error ? 'form-help form-error' : 'form-help'} aria-live="assertive">
-        {error || (retryAfter ? `Too many wrong passwords. Try again in ${Math.ceil(retryAfter / 60)} min.` : null) || 'Your login password on this server. Checked once and never saved.'}
+        {error || (retryAfter ? `Too many wrong passwords. Try again in ${Math.ceil(retryAfter / 60)} min.` : null) || 'Your login password on this computer. Checked once and never saved.'}
       </p>
       <div className="dialog-actions">
         <button type="button" className="button" onClick={onClose} disabled={busy}>Cancel</button>
@@ -113,17 +113,17 @@ export function SetupPanel({token, user}: {token?: string; user?: string}) {
   if (!s) return null;
 
   const powerOutdated = s.power.installed && s.power.outdated.length > 0;
-  return <Panel title="Setup & access" sub="Everything you need to control this machine and open it from your phone — no terminal required">
+  return <Panel title="Quick setup" sub="Turn on server controls and phone access using your password — no terminal needed">
     <div className="feature-list">
       <div className="feature-row">
         <span className="feature-icon"><ShieldCheck size={16} /></span>
         <div>
-          <strong>Admin &amp; power controls</strong>
+          <strong>Server controls</strong>
           <small>{s.power.ready
-            ? 'Sleep scheduling, system services, SMART health, and restart/power off are ready.'
+            ? 'Sleep schedules, service controls, drive health checks, and restart/power off are ready.'
             : powerOutdated
-              ? 'Admin scripts need a quick refresh after your recent update.'
-              : 'Enables sleep scheduling, system services, SMART health, and restart/power off.'}</small>
+              ? 'Server controls need a quick refresh after your recent update.'
+              : 'Enables sleep schedules, service controls, drive health checks, and restart/power off.'}</small>
         </div>
         {s.power.ready
           ? <Pill on>Ready</Pill>
@@ -134,12 +134,12 @@ export function SetupPanel({token, user}: {token?: string; user?: string}) {
       <div className="feature-row">
         <span className="feature-icon"><Globe size={16} /></span>
         <div>
-          <strong>Private phone access (Tailscale)</strong>
+          <strong>Phone access (Tailscale)</strong>
           <small>{s.tailscale.ready && s.tailscale.origin
-            ? <>Active at <a href={s.tailscale.origin} target="_blank" rel="noreferrer">{s.tailscale.origin}</a> · <a href={`${s.tailscale.origin}/fleet`}>Open Fleet</a></>
+            ? <>Ready at <a href={s.tailscale.origin} target="_blank" rel="noreferrer">{s.tailscale.origin.replace(/^https:\/\//, '')}</a> · <a href={`${s.tailscale.origin}/fleet`}>Open Fleet</a></>
             : s.tailscale.loggedIn
-              ? `Ready to turn on at https://${s.tailscale.host}:${s.tailscale.port}`
-              : s.tailscale.error || 'Sign in to Tailscale on this machine to open Homebase from your phone.'}</small>
+              ? 'Ready to turn on so you can open Homebase from your phone.'
+              : s.tailscale.error || 'Sign in to Tailscale on this computer to open Homebase from your phone.'}</small>
         </div>
         {s.tailscale.ready
           ? <Pill on>Active</Pill>
@@ -159,7 +159,7 @@ export function SetupPanel({token, user}: {token?: string; user?: string}) {
       onClose={() => setDialog(null)}
       onDone={next => {
         setS(next);
-        toast.success(dialog === 'power' ? 'Admin & power controls are ready' : `Phone access enabled at ${next.tailscale.origin}`);
+        toast.success(dialog === 'power' ? 'Server controls are ready' : 'Phone access is now active');
       }}
     />
   </Panel>;
@@ -183,7 +183,7 @@ export function OfflineCachePanel() {
     await clearOfflineHistory();
     await load();
     setBusy(false);
-    toast.success('Cached metric history cleared');
+    toast.success('Saved history cleared');
   }
 
   async function onClearAll() {
@@ -191,7 +191,7 @@ export function OfflineCachePanel() {
     await clearAllOfflineData();
     await load();
     setBusy(false);
-    toast.success('All cached snapshots and history cleared');
+    toast.success('All offline data cleared');
   }
 
   async function onChangeTtl(hours: number) {
@@ -199,7 +199,7 @@ export function OfflineCachePanel() {
     await saveRetentionSettings({...stats!.settings, snapshotTtlHours: hours});
     await load();
     setBusy(false);
-    toast.success(`Snapshot expiry set to ${hours >= 24 ? `${hours / 24}d` : `${hours}h`}`);
+    toast.success(`Offline snapshots kept for ${hours >= 24 ? `${hours / 24} days` : `${hours} hours`}`);
   }
 
   async function onChangeBudget(mb: number) {
@@ -207,24 +207,30 @@ export function OfflineCachePanel() {
     await saveRetentionSettings({...stats!.settings, budgetBytes: mb * 1024 * 1024});
     await load();
     setBusy(false);
-    toast.success(`Offline cache limit set to ${mb} MB`);
+    toast.success(`Offline storage limit set to ${mb} MB`);
   }
 
-  return <Panel title="Offline cache & PWA" sub="Sanitized read-only cache stored locally in this browser (no tokens, passwords, logs, or file trees)"
-    action={<Pill on={stats.swActive}>{stats.swActive ? 'Offline ready' : 'Online only'}</Pill>}>
+  return <Panel title="Offline mode" sub="Keeps recent stats on this device so Homebase still opens when your server is offline"
+    action={<Pill on={stats.swActive}>{stats.swActive ? 'Ready' : 'Online only'}</Pill>}>
     <div className="feature-list">
       <div className="feature-row">
         <span className="feature-icon"><HardDrive size={16} /></span>
         <div style={{flex: 1}}>
-          <strong>{bytes(stats.totalBytes)} used of {bytes(stats.budgetBytes)} limit ({pct}%)</strong>
-          <small>App assets: {bytes(stats.assetBytes)} · Snapshots: {bytes(stats.snapshotBytes)} · History ({stats.rollupCount} buckets): {bytes(stats.rollupBytes)}</small>
-          <small className="dim">Retains 1-min ({stats.settings.keep1mHours}h), 15-min ({stats.settings.keep15mDays}d), hourly ({stats.settings.keep1hDays}d), and daily ({stats.settings.keep1dDays}d) rollups. Oldest history prunes automatically.</small>
+          <strong>{bytes(stats.totalBytes)} saved on this device</strong>
+          <small>{bytes(stats.budgetBytes)} limit ({pct}% used) · passwords and private logs are never saved.</small>
         </div>
+        <button className="button small danger-outline" disabled={busy || (stats.snapshotBytes === 0 && stats.rollupBytes === 0)} onClick={() => void onClearAll()}>
+          <Trash2 size={13} /> Clear saved data
+        </button>
       </div>
-      <div className="feature-row" style={{flexWrap: 'wrap', gap: 10}}>
-        <div style={{display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', flex: 1}}>
-          <label style={{fontSize: 12.5, color: 'var(--text-2)', display: 'inline-flex', alignItems: 'center', gap: 6}}>
-            Snapshot expiry
+    </div>
+    <details className="details-box">
+      <summary>Storage settings &amp; breakdown</summary>
+      <div className="details-grid">
+        <small className="dim">App files: {bytes(stats.assetBytes)} · Last view: {bytes(stats.snapshotBytes)} · History ({stats.rollupCount} entries): {bytes(stats.rollupBytes)}</small>
+        <div className="details-controls">
+          <label>
+            Keep snapshots for
             <select className="button small" disabled={busy} value={stats.settings.snapshotTtlHours}
               onChange={e => void onChangeTtl(Number(e.target.value))}>
               <option value={12}>12 hours</option>
@@ -233,8 +239,8 @@ export function OfflineCachePanel() {
               <option value={168}>7 days</option>
             </select>
           </label>
-          <label style={{fontSize: 12.5, color: 'var(--text-2)', display: 'inline-flex', alignItems: 'center', gap: 6}}>
-            Budget
+          <label>
+            Storage limit
             <select className="button small" disabled={busy} value={Math.round(stats.settings.budgetBytes / (1024 * 1024))}
               onChange={e => void onChangeBudget(Number(e.target.value))}>
               <option value={5}>5 MB</option>
@@ -242,39 +248,36 @@ export function OfflineCachePanel() {
               <option value={25}>25 MB</option>
             </select>
           </label>
-        </div>
-        <div style={{display: 'flex', gap: 8, flexWrap: 'wrap'}}>
-          <button className="button small" disabled={busy || stats.rollupCount === 0} onClick={() => void onClearHistory()}>Clear history</button>
-          <button className="button small danger-outline" disabled={busy || (stats.snapshotBytes === 0 && stats.rollupBytes === 0)} onClick={() => void onClearAll()}>
-            <Trash2 size={13} /> Clear all data
-          </button>
+          <button className="button small" disabled={busy || stats.rollupCount === 0} onClick={() => void onClearHistory()}>Clear history only</button>
         </div>
       </div>
-    </div>
+    </details>
   </Panel>;
 }
 
 /* ---------- FeaturesPanel ---------- */
 const FINFO: Record<FeatureId, {name: string; icon: React.ElementType; where: string; enable: string}> = {
-  docker: {name: 'Containers', icon: Box, where: 'Services → Containers, health summary on Overview', enable: 'Install Docker Engine and add your account to the docker group.'},
-  tmux: {name: 'Tmux sessions', icon: Terminal, where: 'AI & terminals page, “Start in tmux” for agents', enable: 'Install tmux (sudo apt install tmux).'},
-  ai: {name: 'AI services', icon: Zap, where: 'AI & terminals page, health summary on Overview', enable: 'Install Claude Code, Codex, Antigravity or Ollama.'},
-  traffic: {name: 'Traffic', icon: BarChart3, where: 'Traffic page and security alerts', enable: 'Add your sites under "traffic.sites" in the config.'},
-  energy: {name: 'Power monitor', icon: Plug, where: 'Power → Usage & cost, Power card on Overview', enable: 'Add a Tapo P110 / P110M / P115 plug under "energy.tapo" in the config.'},
-  gpu: {name: 'GPU', icon: Gauge, where: 'GPU card and charts on Resources', enable: 'Appears by itself when an NVIDIA, AMD or Intel GPU is present.'},
+  docker: {name: 'Containers', icon: Box, where: 'Shown in Services and on Overview', enable: 'Install Docker to manage containers here.'},
+  tmux: {name: 'Terminal workspaces', icon: Terminal, where: 'Shown in AI & terminals', enable: 'Install tmux on this computer to manage background terminals.'},
+  ai: {name: 'AI tools', icon: Zap, where: 'Shown in AI & terminals and on Overview', enable: 'Install Claude Code, Codex, Antigravity, or Ollama.'},
+  traffic: {name: 'Site traffic & alerts', icon: BarChart3, where: 'Shown in Traffic', enable: 'Appears once your hosted sites are configured.'},
+  energy: {name: 'Power monitor', icon: Plug, where: 'Shown in Power and on Overview', enable: 'Connect a Tapo P110, P110M, or P115 smart plug.'},
+  gpu: {name: 'Graphics card (GPU)', icon: Gauge, where: 'Shown in Resources and on Overview', enable: 'Appears automatically when a supported GPU is present.'},
 };
 export function FeaturesPanel({features}: {features?: Features}) {
   if (!features) return null;
   const ids = Object.keys(FINFO) as FeatureId[], hidden = ids.filter(id => !features[id]?.on).length;
-  return <Panel title="Features on this machine" sub={hidden ? `${hidden} hidden because they don’t apply here` : 'Everything applies to this machine'}>
+  return <Panel title="Active features" sub={hidden ? `Showing only what’s installed here (${hidden} hidden)` : 'All features are active on this computer'}>
     <div className="feature-list">{ids.map(id => {
       const f = features[id], info = FINFO[id], Icon = info.icon;
       return f && <div key={id} className={`feature-row${f.on ? '' : ' off'}`}><span className="feature-icon"><Icon size={16} /></span>
-        <div><strong>{info.name}</strong><small>{f.reason}{f.forced ? ` · ${f.on ? 'shown' : 'hidden'} by "features" in the config` : ''}</small>
-          <small className="dim">{f.on ? info.where : f.forced ? `Remove "${id}" from "features" in the config to detect it again.` : info.enable}</small></div>
+        <div><strong>{info.name}</strong><small>{f.on ? info.where : info.enable}</small></div>
         <Pill on={f.on}>{f.on ? 'Shown' : 'Hidden'}</Pill></div>;
     })}</div>
-    <p className="feature-foot">Detected automatically. To force one, add <code>{'"features": {"docker": false}'}</code> (or <code>true</code>) to <code>~/.config/homebase/config.json</code> and restart Homebase.</p>
+    <details className="details-box">
+      <summary>Advanced: manually show or hide features</summary>
+      <p className="feature-foot">Features are detected automatically. To override one, add <code>{'"features": {"docker": false}'}</code> (or <code>true</code>) to <code>~/.config/homebase/config.json</code> and restart Homebase.</p>
+    </details>
   </Panel>;
 }
 
@@ -370,10 +373,8 @@ export function UpdatePanel({token, user, now, autoStart = 0}: {token?: string; 
   const apply = useCallback(async (u: UpdateState) => {
     if (!u.latest) return;
     if (u.blocked) { toast.error(u.blocked); return; }
-    if (!(await ask({title: `Update to Homebase ${u.latest.version}?`, confirm: 'Update and restart', body: <>{u.method === 'git'
-      ? <p>This copy runs from a git checkout: Homebase runs <code>git pull --ff-only</code> and <code>./install.sh --in-place</code>, then restarts. Your settings are kept.</p>
-      : <p>Homebase downloads the release from <span className="mono">github.com/{u.repo}</span>, checks its SHA-256, installs it over the current version and restarts. Your settings are kept.</p>}
-      <p>The dashboard is unavailable for a few seconds and reloads by itself.</p></>}))) return;
+    if (!(await ask({title: `Update to Homebase ${u.latest.version}?`, confirm: 'Update and restart', body: <><p>Homebase will install version {u.latest.version} and restart automatically. All of your settings are kept.</p>
+      <p>The page will reload on its own after a few seconds.</p></>}))) return;
     setBusy('apply');
     try { startedFrom.current = u.instance; setWaitingFor(u.latest.version); setU(await apiPost<UpdateState>('/api/update', token, {action: 'apply'})); }
     catch (e) { startedFrom.current = null; setWaitingFor(null); toast.error((e as Error).message); } finally { setBusy(null); }
@@ -394,16 +395,15 @@ export function UpdatePanel({token, user, now, autoStart = 0}: {token?: string; 
       {u.available && !updating && <>
         <button className="button primary" onClick={() => apply(u)} disabled={!!busy || !!u.blocked}><Download size={14} /> Update to {u.latest!.version}</button>
         {u.blocked && <div className="update-note"><AlertTriangle size={14} /><span>{u.blocked}</span></div>}
-        {u.method === 'git' && !u.blocked && <small className="update-hint">Git checkout: updates with <code>git pull --ff-only</code>.</small>}
       </>}
-      {updating && <div className="update-note info"><RefreshCw size={14} className="spin" /><span>Downloading, verifying and installing. The dashboard restarts and reloads by itself; this usually takes under a minute.</span></div>}
+      {updating && <div className="update-note info"><RefreshCw size={14} className="spin" /><span>Installing update… This page will reload automatically in under a minute.</span></div>}
       {job?.state === 'failed' && !updating && <div className="update-note"><AlertTriangle size={14} /><div><strong>{job.error || 'The update failed.'}</strong>{job.log && <pre>{job.log}</pre>}</div></div>}
       {u.available && u.latest?.notes && !updating && <details className="update-notes"><summary>What’s new in {u.latest.version}</summary><pre>{u.latest.notes}</pre></details>}
       {u.rootIntegration.installed && (u.rootIntegration.outdated.length
-        ? <div className="update-note"><ShieldCheck size={14} /><div><strong>Sleep &amp; power scripts need a refresh</strong>
-            <span>Your update included newer power scripts ({u.rootIntegration.outdated.join(', ')}). Refresh them right here with your password.</span>
+        ? <div className="update-note"><ShieldCheck size={14} /><div><strong>Server controls need a quick refresh</strong>
+            <span>This update includes newer power and sleep controls. Refresh them now with your password.</span>
             <button className="button small primary" style={{marginTop: 6}} disabled={!token} onClick={() => setRefreshOpen(true)}><Lock size={13} /> Refresh with password</button></div></div>
-        : <div className="update-ok"><Check size={13} /> Sleep &amp; power scripts match this version</div>)}
+        : <div className="update-ok"><Check size={13} /> Server controls are up to date</div>)}
     </div>
     <SetupPasswordDialog
       open={refreshOpen}

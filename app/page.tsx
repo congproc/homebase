@@ -22,14 +22,14 @@ const StoragePanel = lazy(() => import('../src/StoragePanel'));
 const AiLimitsPanel = lazy(() => import('../src/AiLimitsPanel'));
 
 const NAV = [
-  {name: 'Overview', slug: 'overview', icon: LayoutDashboard, group: 'Monitor', blurb: 'A little clarity for everything you’re running.'},
-  {name: 'Resources', slug: 'resources', icon: Activity, group: 'Monitor', blurb: 'Live resource usage and the processes behind it.'},
-  {name: 'Storage', slug: 'storage', icon: HardDrive, group: 'Monitor', blurb: 'Drives, filesystems, temperatures and SMART health.'},
-  {name: 'Traffic', slug: 'traffic', icon: BarChart3, group: 'Monitor', blurb: 'Who is using your hosted sites, from which devices, and when.'},
-  {name: 'Services', slug: 'services', icon: Globe, group: 'Workloads', blurb: 'Your apps and containers, their health, and whether they keep the server awake.'},
-  {name: 'AI & terminals', slug: 'ai', icon: Zap, group: 'Workloads', blurb: 'Coding agents, local models and persistent tmux sessions.'},
-  {name: 'Power', slug: 'power', icon: Plug, group: 'System', blurb: 'What the server draws, what it costs, and how it saves power.'},
-  {name: 'Host', slug: 'host', icon: Server, group: 'System', blurb: 'This machine, Homebase updates, and which features apply here.'},
+  {name: 'Overview', slug: 'overview', icon: LayoutDashboard, group: 'Monitor', blurb: 'A quick look at how your server is doing.'},
+  {name: 'Resources', slug: 'resources', icon: Activity, group: 'Monitor', blurb: 'Live CPU, memory, and which apps are using them.'},
+  {name: 'Storage', slug: 'storage', icon: HardDrive, group: 'Monitor', blurb: 'Drives, free space, and drive health.'},
+  {name: 'Traffic', slug: 'traffic', icon: BarChart3, group: 'Monitor', blurb: 'Who visits your hosted sites and security alerts.'},
+  {name: 'Services', slug: 'services', icon: Globe, group: 'Workloads', blurb: 'Your apps and containers, and whether they keep the server awake.'},
+  {name: 'AI & terminals', slug: 'ai', icon: Zap, group: 'Workloads', blurb: 'AI coding tools, local models, and terminal workspaces.'},
+  {name: 'Power', slug: 'power', icon: Plug, group: 'System', blurb: 'Electricity use, power saving, and nightly sleep schedule.'},
+  {name: 'Host', slug: 'host', icon: Server, group: 'System', blurb: 'Setup, updates, and details about this computer.'},
 ] as const;
 const GROUPS = ['Monitor', 'Workloads', 'System'] as const;
 type PageName = typeof NAV[number]['name'];
@@ -89,8 +89,8 @@ function TopbarClock() {
 
 function ConnectionBadge({d, error}: {d: Status | null; error: string}) {
   const t = useSecondTick(!!d);
-  return <span className={`connection ${error ? 'offline' : d ? '' : 'pending'}`} title={d ? `Last reading ${clock(d.at, true)}` : undefined}>
-    <i />{error ? 'Disconnected' : d ? <>Live <span className="hide-sm">· {ago(t - d.at)}</span></> : 'Connecting'}
+  return <span className={`connection ${error ? 'offline' : d ? '' : 'pending'}`} title={d ? `Last updated ${clock(d.at, true)}` : undefined}>
+    <i />{error ? 'Offline' : d ? <>Live <span className="hide-sm">· {ago(t - d.at)}</span></> : 'Connecting'}
   </span>;
 }
 
@@ -98,7 +98,7 @@ function SidebarHost({d, level, title}: {d: Status | null; level: Level; title: 
   const t = useSecondTick(!!d);
   const uptime = (d?.uptime || 0) + (d ? (t - d.at) / 1000 : 0);
   return <div className="workspace"><span className="host-avatar"><Server size={16} /></span>
-    <div title={d ? `${d.hostname} · ${d.cores} cores · up ${elapsed(uptime)}` : undefined}><strong>{d?.hostname || 'Home lab'}</strong><small>{d ? `${d.cores} cores · ${elapsed(uptime).split(' ').slice(0, 2).join(' ')} up` : 'Connecting…'}</small></div>
+    <div title={d ? `${d.hostname} · ${d.cores} cores · up ${elapsed(uptime)}` : undefined}><strong>{d?.hostname || 'My server'}</strong><small>{d ? `Up ${elapsed(uptime).split(' ').slice(0, 2).join(' ')}` : 'Connecting…'}</small></div>
     <span className={`pulse-dot level-${level}`} title={title} /></div>;
 }
 
@@ -106,8 +106,8 @@ function LiveUptime({d}: {d: Status | null}) {
   const t = useSecondTick(!!d);
   const uptime = (d?.uptime || 0) + (d ? (t - d.at) / 1000 : 0);
   const sl = d?.sleep, asleep = sl?.asleep ?? 0, awake = Math.max(0, uptime - asleep);
-  return <div className="host-uptime"><Clock size={15} /><div>
-    <small>Since boot{sl ? ` · ${new Date(sl.bootAt).toLocaleString([], {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'})}` : ''}</small>
+  return <div className="host-uptime" title={sl ? `Started ${new Date(sl.bootAt).toLocaleString([], {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'})}` : undefined}><Clock size={15} /><div>
+    <small>Running for</small>
     <strong className="mono">{d ? elapsed(uptime) : '—'}</strong>
     {sl && <><div className="awake-bar" title={`Awake ${elapsed(awake)} · Asleep ${elapsed(asleep)}`}><span style={{width: `${uptime ? (awake / uptime) * 100 : 100}%`}} /></div>
       <div className="awake-legend"><span><i className="awake" />Awake {elapsed(awake)}</span><span><i className="asleep" />Asleep {asleep >= 60 ? elapsed(asleep) : '0m'}{sl.count ? ` · ${sl.count}×` : ''}</span></div></>}
@@ -187,7 +187,7 @@ function Home() {
         aiPeak,
       });
     } catch {
-      setError('Offline — showing cached data. Controls are disabled until reconnected.');
+      setError('Your server is offline — showing the last saved view. Buttons are paused until it reconnects.');
     } finally {
       inFlight.current = null;
     }
@@ -274,13 +274,13 @@ function Home() {
   }, [escKey, setPage]);
 
   const killSession = async (n: string) => {
-    if (await ask({title: `Kill session “${n}”?`, body: 'Every window and process running inside this tmux session will be terminated. Unsaved work in it will be lost.', confirm: 'Kill session', destructive: true})) action('tmux', n, 'kill');
+    if (await ask({title: `Close workspace “${n}”?`, body: 'Everything running inside this terminal workspace will stop. Unsaved work will be lost.', confirm: 'Close workspace', destructive: true})) action('tmux', n, 'kill');
   };
   const agentAction = async (n: string, act: 'start' | 'stop' | 'restart', pid?: number) => {
     const label = agentTitle(n);
-    if (n === 'ollama' && act !== 'start' && !(await ask({title: `${act === 'stop' ? 'Stop' : 'Restart'} the Ollama service?`, body: 'Loaded models are unloaded and in-flight requests fail. Apps that use the Ollama API will be unavailable until it is started again.', confirm: act === 'stop' ? 'Stop Ollama' : 'Restart Ollama', destructive: act === 'stop'}))) return;
-    if (n !== 'ollama' && act === 'stop' && !(await ask({title: pid ? `Stop ${label} process ${pid}?` : `Stop all ${label} processes?`, confirm: pid ? 'Stop process' : 'Stop all', destructive: true,
-      body: <>{pid ? 'This process' : `All ${d?.agents.find(a => a.name === n)?.processes?.length ?? ''} running processes`} will receive a stop signal (SIGTERM). Any conversation or task in progress ends immediately.{n === 'claude' && <><br /><br /><strong>Heads-up:</strong> this includes any Claude Code session you are using right now.</>}</>}))) return;
+    if (n === 'ollama' && act !== 'start' && !(await ask({title: `${act === 'stop' ? 'Stop' : 'Restart'} local AI (Ollama)?`, body: 'Loaded AI models will be unloaded and active chats will pause until it starts again.', confirm: act === 'stop' ? 'Stop Ollama' : 'Restart Ollama', destructive: act === 'stop'}))) return;
+    if (n !== 'ollama' && act === 'stop' && !(await ask({title: pid ? `Stop ${label}?` : `Stop all ${label} sessions?`, confirm: pid ? 'Stop session' : 'Stop all', destructive: true,
+      body: <>{pid ? 'This running session' : `All ${d?.agents.find(a => a.name === n)?.processes?.length ?? ''} running sessions`} will stop right away. Any task in progress will end.{n === 'claude' && <><br /><br /><strong>Heads-up:</strong> this includes any Claude Code session you are using right now.</>}</>}))) return;
     action('agent', n, act, label, pid);
   };
   const pageFallback = <div className="pad"><Skeleton h={180} /></div>;
@@ -300,7 +300,7 @@ function Home() {
       <SidebarFooter>
         <div className="sidebar-bottom">
           <span className="avatar">{(d?.user || '·').replace(/[^a-zA-Z0-9]+/g, ' ').trim().split(' ').slice(0, 2).map(w => w[0]?.toUpperCase()).join('') || '·'}</span>
-          <div><strong>{d?.user || 'Local administrator'}</strong><small>{typeof window !== 'undefined' && window.location.hostname.endsWith('.ts.net') ? 'via Tailscale' : '127.0.0.1 · this machine'}</small></div>
+          <div><strong>{d?.user || 'Local account'}</strong><small>{typeof window !== 'undefined' && window.location.hostname.endsWith('.ts.net') ? 'Via Tailscale' : 'On this computer'}</small></div>
         </div>
         <div className="version"><button className="version-link" onClick={() => setPage('Host')} title="Version and updates">Homebase {d?.version ? `v${d.version}` : ''}</button>
           {d?.updateAvailable ? <button className="version-update" onClick={() => setPage('Host')} title="A newer Homebase is available">UPDATE</button> : <span>LOCAL</span>}</div>
@@ -327,8 +327,11 @@ function Home() {
           <button className="button small" onClick={manualRefresh} disabled={refreshing}><RefreshCw size={13} className={refreshing ? 'spin' : ''} /> Retry now</button></div>}
         {(page === 'Overview' || page === 'Host') && <div className={`host-strip level-${h.level}`}>
           <span className="host-icon"><Server size={22} /></span>
-          <div className="host-identity"><strong>{d?.hostname || 'Local server'}<Pill on={!!d && !error}>{d ? (error ? 'Stale' : 'Online') : 'Connecting'}</Pill></strong>
-            <small>{d?.platform || 'Discovering system'} <span>·</span> <span className="mono">{d?.interfaces[0]?.address || '127.0.0.1'}</span>{d?.cpuModel && <span className="hide-md"> <span>·</span> {d.cpuModel}</span>}</small></div>
+          <div className="host-identity"><strong>{d?.hostname || 'My server'}<Pill on={!!d && !error}>{d ? (error ? 'Offline' : 'Online') : 'Connecting'}</Pill></strong>
+            <small>{page === 'Overview'
+              ? (h.reasons.length ? h.reasons[0] : h.title)
+              : <>{d?.platform || 'Checking computer…'}{d?.interfaces[0]?.address && <> <span>·</span> <span className="mono">{d.interfaces[0].address}</span></>}{d?.cpuModel && <span className="hide-md"> <span>·</span> {d.cpuModel}</span>}</>}
+            </small></div>
           <LiveUptime d={d} />
           <Suspense fallback={null}><MachinePower token={liveToken} hostname={d?.hostname} user={d?.user} /></Suspense>
         </div>}
@@ -355,10 +358,10 @@ function Home() {
         <CommandGroup heading="Pages">{pages.map(({name: n, icon: Icon}, i) => <CommandItem key={n} value={`page ${n}`} onSelect={() => { setPage(n); setPalette(false); }}><Icon /><span>{n}</span>{i < 10 && <CommandShortcut>{(i + 1) % 10}</CommandShortcut>}</CommandItem>)}</CommandGroup>
         <CommandGroup heading="Actions">
           <CommandItem value="refresh status" onSelect={() => { setPalette(false); manualRefresh(); }}><RefreshCw /><span>Refresh status</span><CommandShortcut>R</CommandShortcut></CommandItem>
-          {has('tmux') && <CommandItem value="new tmux session create" onSelect={() => { setPalette(false); setCreating(true); }}><Plus /><span>New tmux session</span></CommandItem>}
+          {has('tmux') && <CommandItem value="new workspace tmux session create" onSelect={() => { setPalette(false); setCreating(true); }}><Plus /><span>New terminal workspace</span></CommandItem>}
         </CommandGroup>
         {containers.length > 0 && <CommandGroup heading="Container logs">{containers.map(c => <CommandItem key={c.ID} value={`logs ${c.Names} ${c.Image}`} onSelect={() => { setPalette(false); action('docker', c.ID, 'logs', c.Names); }}><Box /><span>{c.Names}</span><CommandShortcut>{c.State}</CommandShortcut></CommandItem>)}</CommandGroup>}
-        {sessions.length > 0 && <CommandGroup heading="Tmux sessions">{sessions.map(s => <CommandItem key={s.name} value={`tmux ${s.name}`} onSelect={() => { setPalette(false); action('tmux', s.name, 'capture'); }}><Terminal /><span>{s.name}</span></CommandItem>)}</CommandGroup>}
+        {sessions.length > 0 && <CommandGroup heading="Terminal workspaces">{sessions.map(s => <CommandItem key={s.name} value={`tmux workspace ${s.name}`} onSelect={() => { setPalette(false); action('tmux', s.name, 'capture'); }}><Terminal /><span>{s.name}</span></CommandItem>)}</CommandGroup>}
       </CommandList></Command>
     </DialogContent></Dialog>
     <Dialog open={!!output} onOpenChange={o => !o && setOutput(null)}><DialogContent className="terminal-dialog">
@@ -366,19 +369,19 @@ function Home() {
       <TerminalOutput text={output?.body || ''} />
       <div className="dialog-actions">
         <button className="button" onClick={() => copyText(output?.body || '', 'Output copied', 'Clipboard unavailable')}><Copy size={14} /> Copy output</button>
-        {output?.session && <button className="button danger-outline" disabled={busy} onClick={() => killSession(output.session!)}><Trash2 size={14} /> Kill session</button>}
+        {output?.session && <button className="button danger-outline" disabled={busy} onClick={() => killSession(output.session!)}><Trash2 size={14} /> Close workspace</button>}
         {output?.session && <button className="button" onClick={() => copyText(`tmux attach-session -t '${output.session!.replaceAll("'", "'\\''")}'`, 'Attach command copied', 'Clipboard unavailable')}><Terminal size={14} /> Copy attach command</button>}
         <button className="button primary" disabled={busy} onClick={() => output?.session ? action('tmux', output.session, 'capture') : output?.container && action('docker', output.container, 'logs', output.title.split(' · ')[1])}><RefreshCw size={14} className={busy ? 'spin' : ''} /> Reload</button>
       </div>
     </DialogContent></Dialog>
     <Dialog open={creating} onOpenChange={setCreating}><DialogContent>
-      <DialogTitle>New tmux session</DialogTitle><DialogDescription>Create a persistent terminal on {d?.hostname || 'this host'}.</DialogDescription>
+      <DialogTitle>New terminal workspace</DialogTitle><DialogDescription>Creates a background terminal on {d?.hostname || 'this computer'} that stays running when you disconnect.</DialogDescription>
       <form className="dialog-form" onSubmit={e => { e.preventDefault(); action('tmux', name, 'create'); }}>
-        <label htmlFor="session-name">Session name</label>
+        <label htmlFor="session-name">Workspace name</label>
         <input id="session-name" autoFocus value={name} onChange={e => setName(e.target.value)} placeholder="my-workspace" pattern="[a-zA-Z0-9_\-]{1,40}" required maxLength={40} autoComplete="off" spellCheck={false} />
         <p className="form-help">Letters, numbers, hyphens, and underscores.</p>
         <div className="dialog-actions"><button type="button" className="button" onClick={() => setCreating(false)}>Cancel</button>
-          <button className="button primary" disabled={busy || !name}>{busy ? 'Creating…' : 'Create session'}</button></div>
+          <button className="button primary" disabled={busy || !name}>{busy ? 'Creating…' : 'Create workspace'}</button></div>
       </form>
     </DialogContent></Dialog>
     <Toaster theme="dark" position="bottom-right" toastOptions={{className: 'toast'}} />

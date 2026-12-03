@@ -50,18 +50,26 @@ export function diskHealth(disk: Disk): {level: Level; reasons: string[]} {
   return {level, reasons};
 }
 
+export function workloadLabel(d: Status | null): {text: string; level: Level} {
+  if (!d || !d.cores) return {text: '—', level: 'pending'};
+  const ratio = d.load[0] / Math.max(1, d.cores);
+  if (ratio >= 1) return {text: 'Heavy', level: 'critical'};
+  if (ratio >= 0.6) return {text: 'Busy', level: 'warn'};
+  return {text: 'Light', level: 'ok'};
+}
+
 export function health(d: Status | null, error: string): {level: Level; title: string; reasons: string[]} {
-  if (!d) return {level: error ? 'offline' : 'pending', title: error ? 'Agent unreachable' : 'Connecting', reasons: []};
-  if (error) return {level: 'offline', title: 'Connection interrupted', reasons: ['Readings below may be stale']};
+  if (!d) return {level: error ? 'offline' : 'pending', title: error ? 'Server offline' : 'Connecting', reasons: []};
+  if (error) return {level: 'offline', title: 'Server offline', reasons: ['Showing last saved readings']};
   const reasons: string[] = []; let level = 'ok' as Level;
   const raise = (l: Level, r?: string) => { if (l === 'critical') level = 'critical'; else if (l === 'warn' && level === 'ok') level = 'warn'; if (r) reasons.push(r); };
   const check = (label: string, val: number, w: number, c: number) => { const l = levelFor(val, w, c); if (l !== 'ok') raise(l, `${label} at ${val}%`); };
-  check('CPU', d.cpu, 75, 90); check('Memory', d.memory.percent, 80, 92); if (d.disk) check('Disk', d.disk.percent, 80, 92);
+  check('CPU', d.cpu, 75, 90); check('Memory', d.memory.percent, 80, 92); if (d.disk) check('Storage', d.disk.percent, 80, 92);
   for (const disk of d.disks?.items || []) { const dh = diskHealth(disk); raise(dh.level); reasons.push(...dh.reasons); }
   const plug = d.energy?.available ? d.energy.device : null;
   if (plug?.overheated || plug?.protection.length) raise('warn', plug.overheated ? 'Smart plug is overheating' : `Smart plug protection: ${plug.protection.join(', ').replace(/_/g, ' ')}`);
-  if (d.load[0] > d.cores) raise('warn', `Load ${d.load[0].toFixed(2)} exceeds ${d.cores} cores`);
-  return {level, title: level === 'critical' ? 'Under heavy pressure' : level === 'warn' ? 'Needs attention' : 'All systems normal', reasons};
+  if (d.load[0] > d.cores) raise('warn', 'CPU workload is very high');
+  return {level, title: level === 'critical' ? 'Needs immediate attention' : level === 'warn' ? 'Needs attention' : 'Everything looks good', reasons};
 }
 
 export async function apiPost<T = Record<string, unknown>>(url: string, token: string | undefined, body: object): Promise<T> {

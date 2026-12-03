@@ -46,7 +46,7 @@ function DesktopPanel({token}: {token?: string}) {
       [3000, 10000].forEach(ms => setTimeout(refresh, ms));
     } catch (e) { toast.error((e as Error).message, {duration: 10000}); } finally { setBusy(false); }
   };
-  return <Panel title="Desktop (GUI)" sub={`${d.manager || 'Display manager'} · a headless server does not need it; turning it off frees memory and the GPU`} action={<Pill on={d.running}>{d.running ? 'On' : d.state === 'inactive' ? 'Off' : d.state}</Pill>}>
+  return <Panel title="Screen desktop" sub="Turn off the screen desktop if you only use this computer as a server — saves memory and power" action={<Pill on={d.running}>{d.running ? 'On' : d.state === 'inactive' ? 'Off' : d.state}</Pill>}>
     <div className="setting-row"><div>
       <label style={{display: 'inline-flex', alignItems: 'center', gap: 6}}>{d.running ? <><Monitor size={14} /> Desktop is running</> : <><MonitorOff size={14} /> Desktop is off</>}</label>
       <p>{d.running ? <>{d.sessions.length ? `${d.sessions.length} desktop session${d.sessions.length === 1 ? '' : 's'} (${d.sessions.map(s => `${s.user}, ${s.type}`).join('; ')})` : 'Login screen only, nobody signed in'}{d.memory ? <> · using about <strong>{mb(d.memory)}</strong> of memory</> : null}.</>
@@ -112,7 +112,7 @@ export default function PowerPanel({mode, token}: {mode: 'services' | 'settings'
         <div><span className={`summary-icon ${blocking.length ? 'amber' : ''}`}><ShieldCheck size={17} /></span><div><strong>{blocking.length}</strong><span>{blocking.length ? `blocking sleep: ${blocking.map(s => s.name).join(', ')}` : 'preventing sleep'}</span></div></div>
         <div><span className="summary-icon violet"><Moon size={17} /></span><div><strong>{power.config.enabled ? power.config.sleepTime : 'Off'}</strong><span>nightly sleep attempt</span></div></div>
       </div>
-      <Panel title="Hosted services" sub="Custom system and user services · refreshed every 15 seconds" action={<button className="text-button" onClick={refresh}><RefreshCw size={14} /> Refresh</button>}>
+      <Panel title="Apps & services" sub="Background apps running on this computer" action={<button className="text-button" onClick={refresh}><RefreshCw size={14} /> Refresh</button>}>
         {!power.services.length ? <Empty icon={Globe} title="No custom services found" /> : <div className="hosted-services">{power.services.map(s => {
           const url = serviceUrl(s), up = s.state === 'active' || (!!s.job && s.state === 'activating'), locked = !token || !!pending || (s.scope === 'system' && !power.serviceControl);
           return <article className={`hosted-service ${up ? 'up' : 'down'}`} key={s.id}>
@@ -163,22 +163,22 @@ export default function PowerPanel({mode, token}: {mode: 'services' | 'settings'
           <div><Clock size={14} /><span>Next attempt: {power.nextAttempt || 'Not scheduled'} · Timer {power.timerState}</span></div></div>
       </Panel>
       <form onSubmit={e => { e.preventDefault(); save(draft); }} className="power-form">
-        <Panel title="Nightly schedule" sub="Uses your existing system timer and RTC wake alarm.">
-          <div className="setting-row"><div><label htmlFor="night-enabled">Automatic nightly sleep</label><p>Attempt suspend once each night when no sleep blockers are present.</p></div>
+        <Panel title="Nightly sleep schedule" sub="Automatically puts this computer to sleep at night and wakes it up in the morning.">
+          <div className="setting-row"><div><label htmlFor="night-enabled">Automatic nightly sleep</label><p>Puts the server to sleep at night when nothing important is running.</p></div>
             <Switch id="night-enabled" checked={draft.enabled} disabled={disabled} onCheckedChange={enabled => setDraft({...draft, enabled})} /></div>
           <div className="schedule-inputs">
             <div><label htmlFor="sleep-time">Sleep at</label><input id="sleep-time" type="time" required value={draft.sleepTime} disabled={disabled} onChange={e => setDraft({...draft, sleepTime: e.target.value})} /></div>
             <div><label htmlFor="wake-time">Wake at</label><input id="wake-time" type="time" required value={draft.wakeTime} disabled={disabled} onChange={e => setDraft({...draft, wakeTime: e.target.value})} /></div>
-            <p>Times use {power.timezone}. If the server is busy, that night’s sleep is skipped. Wake time is the next occurrence after sleep.</p>
+            <p>Uses {power.timezone} time. If the server is busy, it stays awake that night.</p>
           </div>
         </Panel>
-        <Panel title="Activity safeguards" sub="Choose whether open connections and terminals should prevent sleep.">
-          <div className="setting-row"><div><label htmlFor="ssh-block">SSH connections prevent sleep</label><p>Includes idle connections and SSH tunnels used to access this dashboard.</p></div>
+        <Panel title="Keep awake rules" sub="Choose what should keep this computer from going to sleep.">
+          <div className="setting-row"><div><label htmlFor="ssh-block">Remote terminal connections (SSH)</label><p>Stays awake whenever someone is connected over SSH.</p></div>
             <Switch id="ssh-block" disabled={disabled} checked={draft.blockSsh} onCheckedChange={blockSsh => setDraft({...draft, blockSsh})} /></div>
-          <div className="setting-row"><div><label htmlFor="tmux-block">Non-shell tmux commands prevent sleep</label><p>Includes Claude and Codex waiting for input inside a tmux pane.</p></div>
+          <div className="setting-row"><div><label htmlFor="tmux-block">Active terminal workspaces</label><p>Includes AI coding tools waiting for input in a workspace.</p></div>
             <Switch id="tmux-block" disabled={disabled} checked={draft.blockTmux} onCheckedChange={blockTmux => setDraft({...draft, blockTmux})} /></div>
-          <div className="fixed-safeguards"><ShieldCheck size={16} /><div><strong>Workload protection is always on</strong>
-            <ul>{['System CPU ≥ 15%', 'Container CPU ≥ 10%', 'Network ≥ 1 MiB/s', 'Backups & transfers', 'GPU jobs & load (NVIDIA, AMD, Intel)', 'Sleep inhibitors & overrides'].map(x => <li key={x}>{x}</li>)}</ul></div></div>
+          <div className="fixed-safeguards"><ShieldCheck size={16} /><div><strong>Automatic protection is always on</strong>
+            <ul>{['High CPU usage', 'Busy containers', 'Active downloads or uploads', 'Backups & file transfers', 'GPU tasks in progress', 'Active sleep blocks'].map(x => <li key={x}>{x}</li>)}</ul></div></div>
         </Panel>
         <div className={`save-settings ${dirty ? 'dirty' : ''}`}>
           <span>{dirty ? <><i /> Unsaved changes</> : <><Check size={13} /> Settings match the saved policy</>}</span>

@@ -119,9 +119,9 @@ export function RegistryTransfer({
   return <section className="panel-card" aria-label="Import or export fleet registry">
     <div className="panel-header">
       <div>
-        <h2>Registry transfer</h2>
+        <h2>Backup &amp; offline storage</h2>
         <p className="field-help">
-          Each browser origin keeps its own list. Use one preferred fleet origin (<code>{location.origin}</code>) and transfer between devices with a secret-free export.
+          Move your machine list to another phone or browser, or clear saved offline data.
         </p>
       </div>
       <button type="button" className="text-button" onClick={onClose}>Close</button>
@@ -133,7 +133,7 @@ export function RegistryTransfer({
       <button type="button" role="tab" aria-selected={tab === 'import'} className={tab === 'import' ? 'button primary' : 'button'}
         onClick={() => { setTab('import'); setAppliedNote(''); }}>Import</button>
       <button type="button" role="tab" aria-selected={tab === 'cache'} className={tab === 'cache' ? 'button primary' : 'button'}
-        onClick={() => setTab('cache')}>Cache</button>
+        onClick={() => setTab('cache')}>Offline data</button>
     </div>
 
     {tab === 'export' && <div className="transfer-body">
@@ -203,15 +203,15 @@ export function RegistryTransfer({
 
     {tab === 'cache' && <div className="transfer-body">
       {!cacheStats
-        ? <p className="panel-status">Measuring offline cache…</p>
+        ? <p className="panel-status">Checking offline storage…</p>
         : <>
           <p>
-            <strong>{formatBytes(cacheStats.totalBytes)}</strong> of {formatBytes(cacheStats.budgetBytes)} limit
-            {cacheStats.swActive ? ' · Offline launch ready' : ''}
+            <strong>{formatBytes(cacheStats.totalBytes)}</strong> saved ({formatBytes(cacheStats.budgetBytes)} limit)
+            {cacheStats.swActive ? ' · Works offline' : ''}
           </p>
           <p className="field-help">
-            App files: {formatBytes(cacheStats.assetBytes)} · Snapshots: {formatBytes(cacheStats.snapshotBytes)} · History ({cacheStats.rollupCount} buckets): {formatBytes(cacheStats.rollupBytes)}.
-            No passwords, tokens, or logs are cached.
+            App files: {formatBytes(cacheStats.assetBytes)} · Last view: {formatBytes(cacheStats.snapshotBytes)} · History: {formatBytes(cacheStats.rollupBytes)}.
+            No passwords or private logs are ever saved.
           </p>
           <div className="form-actions">
             <button type="button" className="button" disabled={cacheBusy || cacheStats.rollupCount === 0} onClick={async () => {
@@ -225,7 +225,7 @@ export function RegistryTransfer({
               await clearAllOfflineData();
               await loadStats();
               setCacheBusy(false);
-            }}>Clear all cache</button>
+            }}>Clear all saved data</button>
           </div>
         </>}
     </div>}

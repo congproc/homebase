@@ -12,7 +12,7 @@ const hrs = (h: number) => h >= 8760 ? `${(h / 8760).toFixed(1)} years` : h >= 4
 const cnt = (v?: number | null) => v == null ? '—' : v.toLocaleString();
 
 function SmartBadge({s}: {s: DiskSmart | null}) {
-  const [cls, txt] = !s ? ['muted', 'SMART pending'] : s.state === 'standby' ? ['muted', 'Standby'] : s.state !== 'ok' ? ['muted', 'SMART unavailable']
+  const [cls, txt] = !s ? ['muted', 'Checking…'] : s.state === 'standby' ? ['muted', 'Sleeping'] : s.state !== 'ok' ? ['muted', 'Health unavailable']
     : s.level === 'critical' ? ['failed', 'Failing'] : s.level === 'warn' ? ['warn', 'Check drive'] : ['green', 'Healthy'];
   return <span className={`status ${cls}`}><i />{txt}</span>;
 }
@@ -28,7 +28,8 @@ function DrivePanel({d}: {d: Disk}) {
     ['Life left', s?.life != null ? `${s.life}%` : '—', 'Manufacturer wear estimate (100% = new)'],
     ['Power-on', s?.powerOnHours != null ? hrs(s.powerOnHours) : s?.powerOnRaw != null ? 'Not reliable' : '—', s?.powerOnRaw != null ? `Drive firmware reports ${s.powerOnRaw.toLocaleString()} h, which is impossible` : undefined],
   ];
-  const sub = [d.path, `${d.transport ? (TRANSPORT[d.transport] || d.transport.toUpperCase()) + ' ' : ''}${d.kind}`, dec(d.size), d.link, d.firmware && `firmware ${d.firmware}`, d.serial && `S/N ${d.serial}`].filter(Boolean).join(' · ');
+  const sub = [`${d.transport ? (TRANSPORT[d.transport] || d.transport.toUpperCase()) + ' ' : ''}${d.kind}`, dec(d.size)].filter(Boolean).join(' · ');
+  const techSub = [d.path, d.link, d.firmware && `firmware ${d.firmware}`, d.serial && `S/N ${d.serial}`].filter(Boolean).join(' · ');
   const series = [{label: 'Read', color: 'var(--sky)', values: hist.map(p => p.read)}, {label: 'Write', color: 'var(--pink)', values: hist.map(p => p.write)}];
   const sm = d.smart;
   const smartRows: [string, React.ReactNode][] = s ? [
@@ -40,24 +41,28 @@ function DrivePanel({d}: {d: Disk}) {
       ['Interface CRC errors', s.crcErrors != null ? cnt(s.crcErrors) : null], ['Lifetime read', s.read != null ? bytes(s.read) : null], ['Lifetime written', s.written != null ? bytes(s.written) : null],
       ['Interface speed', s.interfaceSpeed || null], ['Rotation rate', s.rotationRate ? `${s.rotationRate} rpm` : null]] as [string, string | null][]).filter(([, v]) => v != null) as [string, string][],
   ] : [];
-  return <div id={`disk-${d.name}`} className="drive-anchor"><Panel title={d.model || d.name} sub={<span className="mono-sub">{sub}</span>} className="gpu-panel drive-panel" action={<SmartBadge s={sm} />}>
+  return <div id={`disk-${d.name}`} className="drive-anchor"><Panel title={d.model || d.name} sub={<span title={techSub}>{sub}</span>} className="gpu-panel drive-panel" action={<SmartBadge s={sm} />}>
     {h.level !== 'ok' && <div className="gpu-note" style={h.level === 'critical' ? {background: 'var(--red-bg)', color: 'var(--red)'} : undefined}><AlertTriangle size={14} />{h.reasons.join(' · ')}</div>}
     <div className="gpu-metrics">{metrics.map(([k, v, tip]) => <div key={k} title={tip}><small>{k}</small><strong style={k === 'Temperature' && tempL !== 'ok' ? {color: levelColor[tempL]} : undefined}>{v}</strong></div>)}</div>
     {hist.length > 1 && <div className="gpu-temp-chart"><AreaChart series={series} times={times} format={rate} floor={1024} height={130} />
       <div className="chart-legend">{series.map(c => <span key={c.label}><i style={{background: c.color}} />{c.label}</span>)}{d.totals && <span className="dim">Since boot: {bytes(d.totals.read)} read · {bytes(d.totals.written)} written</span>}</div></div>}
-    <div className="drive-section"><h4>Partitions & filesystems</h4>
-      {d.volumes.length ? <div className="volume-list">{d.volumes.map(v => {
-        const l = levelFor(v.percent ?? 0, 80, 92);
-        return <div key={v.name} style={{paddingLeft: v.depth * 14}}><span className="mono">{v.name}</span>
-          <span className="dim">{[v.fstype, v.label && `“${v.label}”`, v.type !== 'part' && v.type].filter(Boolean).join(' · ') || 'unformatted'}</span>
-          <span className="mono vol-mount">{v.mounts.join(', ') || <span className="dim">not mounted</span>}</span>
-          {v.total ? <span className="vol-usage"><span className="meter small"><span style={{width: `${v.percent}%`, background: l === 'ok' ? 'var(--amber)' : levelColor[l]}} /></span>{bytes(v.used)} / {bytes(v.total)}</span> : <span className="vol-usage dim">{bytes(v.size)}</span>}</div>;
-      })}</div> : <p className="dim drive-note">No partitions.{d.usage ? '' : ' The whole drive is unused or used directly.'}</p>}
-    </div>
-    {sm?.state === 'standby' ? <p className="dim drive-note">The drive is spun down; SMART is read again once it is awake, without waking it.</p>
-      : sm?.state === 'error' ? <p className="dim drive-note">SMART could not be read: {sm.error}</p>
-      : s && <div className="drive-section"><h4>SMART health</h4>{!!s.warnings?.length && <div className="gpu-note drive-warn"><AlertTriangle size={14} />{s.warnings.join(' · ')}</div>}
-          <dl className="detail-list compact smart-grid">{smartRows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl></div>}
+    {sm?.state === 'standby' && <p className="dim drive-note">This drive is sleeping; health will update automatically when it wakes up.</p>}
+    {sm?.state === 'error' && <p className="dim drive-note">Drive health could not be read: {sm.error}</p>}
+    <details className="details-box" open={h.level !== 'ok' || undefined}>
+      <summary>Partitions &amp; technical health details</summary>
+      {techSub && <p className="dim" style={{fontSize: 12, margin: '0 0 10px'}}>{techSub}</p>}
+      <div className="drive-section"><h4>Partitions</h4>
+        {d.volumes.length ? <div className="volume-list">{d.volumes.map(v => {
+          const l = levelFor(v.percent ?? 0, 80, 92);
+          return <div key={v.name} style={{paddingLeft: v.depth * 14}}><span className="mono">{v.name}</span>
+            <span className="dim">{[v.fstype, v.label && `“${v.label}”`, v.type !== 'part' && v.type].filter(Boolean).join(' · ') || 'unformatted'}</span>
+            <span className="mono vol-mount">{v.mounts.join(', ') || <span className="dim">not mounted</span>}</span>
+            {v.total ? <span className="vol-usage"><span className="meter small"><span style={{width: `${v.percent}%`, background: l === 'ok' ? 'var(--amber)' : levelColor[l]}} /></span>{bytes(v.used)} / {bytes(v.total)}</span> : <span className="vol-usage dim">{bytes(v.size)}</span>}</div>;
+        })}</div> : <p className="dim drive-note">No partitions.</p>}
+      </div>
+      {s && <div className="drive-section"><h4>Drive health details (SMART)</h4>{!!s.warnings?.length && <div className="gpu-note drive-warn"><AlertTriangle size={14} />{s.warnings.join(' · ')}</div>}
+        <dl className="detail-list compact smart-grid">{smartRows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl></div>}
+    </details>
   </Panel></div>;
 }
 
@@ -77,11 +82,11 @@ export default function StoragePanel({d}: {d: Status | null}) {
       </a>;
     })}</div>
     <UsagePanel token={d.token} now={d.at} setupCommand={cmd} user={d.user} />
-    {needsSetup && <div className="setup-notice"><ShieldCheck size={20} /><div><strong>Enable SMART health readings</strong>
-      <p>Capacity, temperatures and throughput are live now. Drive health (wear, bad sectors, power-on time) needs root to read. Install <code>smartmontools</code>, then run the administrator setup once. It adds a rule that only allows a read-only SMART query of whole disks, and never wakes a sleeping drive.</p>
-      {cmd && <SetupCommand command={cmd} />}</div></div>}
-    {!needsSetup && notInstalled && <div className="setup-notice"><ShieldCheck size={20} /><div><strong>Install smartmontools for drive health</strong>
-      <p>The SMART rule is in place, but <code>smartctl</code> was not found. Install it (for example <code>sudo apt install smartmontools</code>); readings appear within a few minutes.</p></div></div>}
+    {needsSetup && <div className="setup-notice"><ShieldCheck size={20} /><div><strong>Turn on drive health checks</strong>
+      <p>Space, temperature, and speed are already live. To see drive wear and health warnings, open <strong>Host → Quick setup</strong> and enable Server controls with your password.</p>
+      {cmd && <details className="details-box compact"><summary>Or run in terminal</summary><SetupCommand command={cmd} /></details>}</div></div>}
+    {!needsSetup && notInstalled && <div className="setup-notice"><ShieldCheck size={20} /><div><strong>Install drive health tools</strong>
+      <p>Install <code>smartmontools</code> on this computer to see drive wear and health warnings. Readings appear automatically once installed.</p></div></div>}
     {disks.map(x => <DrivePanel key={x.name} d={x} />)}
   </div>;
 }

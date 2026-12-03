@@ -14,9 +14,9 @@ type Advice = {id: string; status: 'suggest' | 'info' | 'ok'; title: string; det
 type AdviceState = {items: Advice[]; watts: number | null; pricePerKwh: number | null; currency: string};
 
 const PINFO: Record<ProfileName, {label: string; icon: React.ElementType; blurb: string}> = {
-  eco: {label: 'Eco', icon: Leaf, blurb: 'CPU in power-saver, sustained CPU power about half its rating, GPU at its lowest power limit.'},
-  balanced: {label: 'Balanced', icon: Scale, blurb: 'Stock sustained CPU power with shorter bursts, GPU limit halfway.'},
-  performance: {label: 'Performance', icon: Rocket, blurb: 'Full firmware CPU limits and the GPU’s default power limit.'},
+  eco: {label: 'Eco', icon: Leaf, blurb: 'Uses the least electricity while the server is quiet.'},
+  balanced: {label: 'Balanced', icon: Scale, blurb: 'Everyday mix of quick response and lower power use.'},
+  performance: {label: 'Performance', icon: Rocket, blurb: 'Full speed for heavy work and local AI models.'},
 };
 const MODES: [Mode, string][] = [['off', 'Off'], ['auto', 'Auto'], ['eco', 'Eco'], ['balanced', 'Balanced'], ['performance', 'Performance']];
 const monthly = (w: number, price: number | null, cur: string) => price ? money((w * 720 / 1000) * price, cur) : null;
@@ -51,12 +51,15 @@ export function PowerProfilePanel({token, now}: {token?: string; now: number}) {
         <div><strong>{PINFO[k].label}{mode === 'auto' && (k === 'performance' ? <em>when busy</em> : k === p.settings.idleProfile ? <em>when idle</em> : null)}</strong><p>{PINFO[k].blurb}</p></div>
         {active && <Check size={15} className="profile-check" />}</div>;
     })}</div>
-    <div className="profile-now">
-      <div><small><Cpu size={12} /> CPU profile</small><strong>{p.system.ppd || p.system.governor || '—'}</strong>{p.system.epp && <span>{p.system.epp.replace(/_/g, ' ')}</span>}</div>
-      <div><small><Gauge size={12} /> CPU power limit</small><strong>{p.system.cpuLimit != null ? `${p.system.cpuLimit} W` : '—'}</strong>{p.system.cpuBurst != null && <span>bursts to {p.system.cpuBurst} W</span>}</div>
-      <div><small><Zap size={12} /> GPU power limit</small><strong>{gpu?.limit != null ? `${Math.round(gpu.limit)} W` : '—'}</strong>{gpu && <span>{gpu.draw != null ? `drawing ${watts(gpu.draw)}` : ''}{gpu.pstate ? ` · ${gpu.pstate}` : ''}</span>}</div>
-      <div><small><Zap size={12} /> Server now</small><strong>{p.watts != null ? watts(p.watts) : '—'}</strong>{p.watts != null && p.pricePerKwh ? <span>{monthly(p.watts, p.pricePerKwh, p.currency)} / month at this rate</span> : <span>from the smart plug</span>}</div>
-    </div>
+    <details className="details-box">
+      <summary>Hardware power details{p.watts != null ? ` · ${watts(p.watts)} now` : ''}</summary>
+      <div className="profile-now">
+        <div><small><Cpu size={12} /> CPU mode</small><strong>{p.system.ppd || p.system.governor || '—'}</strong>{p.system.epp && <span>{p.system.epp.replace(/_/g, ' ')}</span>}</div>
+        <div><small><Gauge size={12} /> CPU power limit</small><strong>{p.system.cpuLimit != null ? `${p.system.cpuLimit} W` : '—'}</strong>{p.system.cpuBurst != null && <span>bursts to {p.system.cpuBurst} W</span>}</div>
+        <div><small><Zap size={12} /> GPU power limit</small><strong>{gpu?.limit != null ? `${Math.round(gpu.limit)} W` : '—'}</strong>{gpu && <span>{gpu.draw != null ? `drawing ${watts(gpu.draw)}` : ''}{gpu.pstate ? ` · ${gpu.pstate}` : ''}</span>}</div>
+        <div><small><Zap size={12} /> Server now</small><strong>{p.watts != null ? watts(p.watts) : '—'}</strong>{p.watts != null && p.pricePerKwh ? <span>{monthly(p.watts, p.pricePerKwh, p.currency)} / month at this rate</span> : <span>from the smart plug</span>}</div>
+      </div>
+    </details>
     {mode === 'auto' && <details className="profile-auto" open={autoDirty || undefined}>
       <summary className="profile-auto-head"><strong>Auto rules</strong><span className="dim">Boost at CPU ≥ {p.settings.cpuBusy}%{p.system.gpus.length ? ` or GPU ≥ ${p.settings.gpuBusy}%` : ''}{p.settings.ollamaBoost ? ' or a loaded model' : ''} · back after {p.settings.calmMinutes} min{p.signals ? ` · now CPU ${Math.round(p.signals.cpu)}%` : ''}</span></summary>
       <div className="profile-rules">

@@ -60,7 +60,7 @@ export default function EnergyPanel({live}: {live?: EnergyLive}) {
     ['This month', e.month != null ? energy(e.month) : '—', e.month != null ? price(e.month) ?? undefined : undefined],
     ['While on', est ? watts(est.awakeW) : '—', est?.source === 'log' ? 'last 7 days' : 'recent readings'],
     ['While asleep', est?.asleepW != null ? watts(est.asleepW) : '—', est?.asleepW != null ? 'standby draw' : 'no reading yet'],
-    ['Plug Wi-Fi', dev?.rssi != null ? `${dev.rssi} dBm` : '—', dev?.signal != null ? SIGNAL[dev.signal] ?? undefined : undefined],
+    ['Plug Wi-Fi', dev?.signal != null ? (SIGNAL[dev.signal] ?? '—') : dev?.rssi != null ? `${dev.rssi} dBm` : '—', dev?.rssi != null ? `${dev.rssi} dBm` : undefined],
   ];
   const problems = [!e.available && `Can't read the plug: ${e.error || 'no answer'}. Showing the last readings.`, dev?.overheated && 'The plug reports it is overheating.', ...(dev?.protection || []).map(p => `Plug protection status: ${p.replace(/_/g, ' ')}.`), e.historyError && `Couldn't load history from the plug: ${e.historyError}`].filter(Boolean) as string[];
   return <Panel title="Power consumption" sub={<span className="mono-sub">{[dev?.model ? `Tapo ${dev.model}` : 'Tapo plug', dev?.name, e.host].filter(Boolean).join(' · ')}</span>} className="energy-panel" action={<Pill on={!!e.available}>{e.available ? 'Live' : 'Offline'}</Pill>}>
