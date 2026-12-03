@@ -116,6 +116,35 @@ test('discovery enforces viewer role and forwards refresh query param in envelop
   assert.deepEqual(discovery.mock.calls[0].arguments, [{refresh: true}]);
 });
 
+test('fleet/origins enforces owner role on GET and POST with host binding', async t => {
+  const data = {origins: ['https://hub.tail1.ts.net:8443'], endpoint: 'https://a.tail1.ts.net:8443', pairingUrl: null};
+  const fleetOrigins = {
+    get: t.mock.fn(async () => data),
+    post: t.mock.fn(async () => data),
+  };
+  const router = makeRouter({authorize, fleetOrigins});
+
+  assertError(await router.handle(request('/api/v1/fleet/origins', {actor: {role: 'operator'}})),
+    403, 'forbidden', 'This needs the owner role');
+  assert.deepEqual(await router.handle(request('/api/v1/fleet/origins', {actor: {role: 'owner'}})), {
+    status: 200, body: {protocol: 1, hostId, agentVersion, generatedAt: time, data},
+  });
+
+  const postReq = request('/api/v1/fleet/origins', {
+    method: 'POST',
+    headers: postHeaders,
+    actor: {role: 'operator'},
+    readBody: async () => ({ok: true, payload: {action: 'add', origin: 'https://hub.tail1.ts.net:8443'}}),
+  });
+  assertError(await router.handle(postReq), 403, 'forbidden', 'This needs the owner role');
+  assert.equal(fleetOrigins.post.mock.callCount(), 0);
+
+  assert.deepEqual(await router.handle({...postReq, actor: {role: 'owner'}}), {
+    status: 200, body: {protocol: 1, hostId, agentVersion, generatedAt: time, data},
+  });
+  assert.equal(fleetOrigins.post.mock.callCount(), 1);
+});
+
 test('GET capabilities wraps the latest resolved feature states and API capabilities', async () => {
   let features = {ai: {on: false, detected: false, forced: false, reason: 'No AI agents found'}};
   const router = makeRouter({features: () => features});

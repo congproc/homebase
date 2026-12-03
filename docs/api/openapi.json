@@ -135,6 +135,103 @@
         }
       }
     },
+    "/api/v1/fleet/origins": {
+      "get": {
+        "operationId": "getFleetOrigins",
+        "summary": "List allowed fleet page origins and pairing link for this host",
+        "description": "Same-origin owner-only endpoint returning the live access.allowedOrigins list, this host's configured HTTPS endpoint, and a secret-free pairing URL.",
+        "tags": [
+          "control"
+        ],
+        "x-homebase-role": "owner",
+        "responses": {
+          "200": {
+            "description": "Enveloped fleet origins payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetOriginsEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "updateFleetOrigins",
+        "summary": "Add or remove an exact HTTPS fleet origin without restarting",
+        "description": "Same-origin owner-only endpoint that atomically persists access.allowedOrigins in config.json and applies the change immediately in memory. Audited.",
+        "tags": [
+          "control"
+        ],
+        "x-homebase-role": "owner",
+        "x-homebase-role-by-action": {
+          "add": "owner",
+          "remove": "owner"
+        },
+        "security": [
+          {
+            "ServerToken": [],
+            "HomebaseHost": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ServerTokenHeader"
+          },
+          {
+            "$ref": "#/components/parameters/HomebaseHostHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "Fleet origin mutation payload (application/json, maximum 32768 bytes).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FleetOriginsPostBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated fleet origins list and optional pairing URL.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetOriginsEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/WrongHost"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/capabilities": {
       "get": {
         "operationId": "getCapabilities",
@@ -1839,6 +1936,55 @@
             "properties": {
               "data": {
                 "$ref": "#/components/schemas/Discovery"
+              }
+            }
+          }
+        ]
+      },
+      "FleetOriginsPostBody": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["action", "origin"],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["add", "remove"]
+          },
+          "origin": {
+            "type": "string",
+            "description": "Exact HTTPS origin (https://host[:port], no path or wildcard)."
+          }
+        }
+      },
+      "FleetOrigins": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["origins", "endpoint"],
+        "properties": {
+          "origins": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "endpoint": {
+            "type": ["string", "null"]
+          },
+          "pairingUrl": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "FleetOriginsEnvelope": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Envelope"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/FleetOrigins"
               }
             }
           }

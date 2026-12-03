@@ -166,9 +166,9 @@ Open `https://<host>:8443/fleet` or select **Fleet** in the dashboard header. Ea
 
 There are three ways to add machines to `/fleet` (every method verifies HTTPS TLS, live `/api/v1/identity`, and authorization before saving):
 
-- **Manual address:** select **Add machine**, enter its tailnet MagicDNS address and port (e.g. `machine-b.<tailnet>.ts.net:8443`), and confirm its display name and short host ID.
-- **QR pairing:** run `homebase pair` (or `npm run pair`) on the target host to render a secret-free QR code and pairing link containing protocol version, host UUID, display name and HTTPS endpoint. Pass `--fleet-origin https://machine-a.<tailnet>.ts.net:8443` if your preferred fleet origin is not yet listed in `access.allowedOrigins`. Scan the QR with your phone or paste the pairing link into **Add machine**.
-- **Tailnet discovery:** select **Find on tailnet** to read same-tailnet peers from the host's local `tailscale status --json` (`GET /api/v1/discovery`, same-origin only) and probe them directly from your browser with bounded concurrency. Add verified machines individually.
+- **One-tap connect from your phone (no SSH or restart):** select **Find on tailnet** (or type a short machine name like `nas` in **Add machine**). For any online machine that hasn't allowed this Fleet page yet, tap **Allow →** to open that host, tap **Allow & return**, and Homebase adds your Fleet origin live in memory and returns you with a verified pairing link ready to add.
+- **QR pairing & CLI:** open **Pair / Access** in `/fleet` to show a scannable QR code and manage allowed origins in the browser, or run `homebase pair --fleet-origin https://machine-a.<tailnet>.ts.net:8443 --allow` (or `homebase allow https://machine-a.<tailnet>.ts.net:8443`) on the target host.
+- **Manual address or pairing link:** select **Add machine**, enter a short machine name (`nas`), full MagicDNS address (`nas.<tailnet>.ts.net:8443`), or paste a `homebase pair` link.
 
 Each browser origin stores its own registry and last-known readings (`homebase.fleet.self.v1` pins the page's own host ID). Use **Import / Export** to move a secret-free JSON registry between devices or browsers; imports validate every entry, handle endpoint moves, and refuse to overwrite an existing address whose pinned host ID differs.
 

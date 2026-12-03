@@ -3,7 +3,7 @@ import test from 'node:test';
 import {
   REGISTRY_KEY, SNAPSHOT_KEY, REGISTRY_EXPORT_FORMAT, REGISTRY_EXPORT_VERSION,
   POLL_MS, TIMEOUT_MS, STALE_MS, CANT_REACH_HINT,
-  normalizeAddress, tailnetSuffix, validateFleetAddress, parsePairingInput,
+  normalizeAddress, tailnetSuffix, validateFleetAddress, parseAllowOriginHash, buildAllowLink, parsePairingInput,
   loadRegistry, saveRegistry, addMachine, removeMachine, renameMachine,
   trustMachine, updateMachineEndpoint, exportRegistry, planRegistryImport, applyRegistryImport,
   classify, loadSnapshots, saveSnapshot, clearSnapshot, isStale, diskLevel,
@@ -207,6 +207,19 @@ test('validateFleetAddress rejects IPs, non-tailnet hosts and other tailnets wit
     ok: true,
     address: 'cong-chan-linux.tail7113f8.ts.net:8443',
   });
+  // Short single-label machine names expand using the current tailnet & default port
+  assert.deepEqual(validateFleetAddress('cong-chan-linux', pageHost, '8443'), {
+    ok: true,
+    address: 'cong-chan-linux.tail7113f8.ts.net:8443',
+  });
+  assert.deepEqual(validateFleetAddress('nas:9443', pageHost, '8443'), {
+    ok: true,
+    address: 'nas.tail7113f8.ts.net:9443',
+  });
+  assert.deepEqual(validateFleetAddress('nas', pageHost, '443'), {
+    ok: true,
+    address: 'nas.tail7113f8.ts.net',
+  });
   for (const ip of ['100.64.0.2:8443', '192.168.1.5', '[fd7a:115c:a1e0::1]:8443', '::1']) {
     const res = validateFleetAddress(ip, pageHost);
     assert.equal(res.ok, false, ip);
@@ -223,6 +236,20 @@ test('validateFleetAddress rejects IPs, non-tailnet hosts and other tailnets wit
   const noPageHost = validateFleetAddress('example.com:8443', null);
   assert.equal(noPageHost.ok, false);
   assert.match(noPageHost.error, /\.ts\.net/);
+});
+
+test('parseAllowOriginHash validates same-tailnet HTTPS origins and buildAllowLink encodes cleanly', () => {
+  const pageHost = 'cong-chan-linux.tail7113f8.ts.net';
+  const hubOrigin = 'https://cong-home.tail7113f8.ts.net:8443';
+  const link = buildAllowLink('cong-chan-linux.tail7113f8.ts.net:8443', hubOrigin);
+  assert.equal(link, `https://cong-chan-linux.tail7113f8.ts.net:8443/fleet#allow=${encodeURIComponent(hubOrigin)}`);
+
+  const hash = new URL(link).hash;
+  assert.deepEqual(parseAllowOriginHash(hash, pageHost), {ok: true, origin: hubOrigin, label: 'cong-home'});
+  assert.equal(parseAllowOriginHash('#pair=v=1', pageHost), null);
+  assert.equal(parseAllowOriginHash('#allow=https%3A%2F%2Fevil.com', pageHost).ok, false);
+  assert.equal(parseAllowOriginHash('#allow=https%3A%2F%2Fother.tail9999.ts.net%3A8443', pageHost).ok, false);
+  assert.equal(parseAllowOriginHash('#allow=http%3A%2F%2Fcong-home.tail7113f8.ts.net%3A8443', pageHost).ok, false);
 });
 
 test('parsePairingInput parses pairing URLs, fragments and JSON, and ignores plain addresses', () => {

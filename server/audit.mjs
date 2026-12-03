@@ -74,9 +74,9 @@ export function createAudit({file = join(homedir(), '.local/state/homebase/audit
         suppressed = 0;
       }
 
-      // Keep the first string in id, mount, tool, kind order, and store mode separately.
+      // Keep the first string in id, mount, tool, kind, origin order, and store mode separately.
       const action = short(payload?.action);
-      const target = short(payload?.id) ?? short(payload?.mount) ?? short(payload?.tool) ?? short(payload?.kind);
+      const target = short(payload?.id) ?? short(payload?.mount) ?? short(payload?.tool) ?? short(payload?.kind) ?? short(payload?.origin);
       const mode = short(payload?.mode);
       const message = safeError(error, payload);
       const login = short(attemptedLogin, 254);

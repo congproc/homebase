@@ -2,7 +2,7 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 import type {FormEvent} from 'react';
 import {failureNote, lookupIdentity} from './api';
 import type {Failure, Identity} from './api';
-import {parsePairingInput, validateFleetAddress} from './state.mjs';
+import {buildAllowLink, parsePairingInput, validateFleetAddress} from './state.mjs';
 import type {Machine, PairingPayload} from './state.mjs';
 
 function CheckIcon() {
@@ -40,8 +40,9 @@ export function AddMachineForm({
   const [verified, setVerified] = useState<VerifiedState | null>(null);
   const [failure, setFailure] = useState<(Failure & {address: string}) | null>(null);
   const [error, setError] = useState('');
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<'cmd' | 'json' | false>(false);
   const abortRef = useRef<AbortController | null>(null);
+  const cliCommand = `homebase allow ${location.origin}`;
   const snippet = `"access": {"allowedOrigins": ["${location.origin}"]}`;
 
   useEffect(() => {
@@ -70,7 +71,7 @@ export function AddMachineForm({
     setError('');
     setCopied(false);
 
-    const check = validateFleetAddress(address, location.hostname);
+    const check = validateFleetAddress(address, location.hostname, location.port || null);
     if (!check.ok) {
       setError(check.error);
       return;
@@ -169,19 +170,19 @@ export function AddMachineForm({
     await verifyAddress(trimmed, expectedPairing);
   }
 
-  function copy() {
-    void navigator.clipboard?.writeText(snippet).then(() => setCopied(true), () => {});
+  function copy(kind: 'cmd' | 'json', text: string) {
+    void navigator.clipboard?.writeText(text).then(() => setCopied(kind), () => {});
   }
 
   return <form className="add-form" onSubmit={submit}>
-    <label htmlFor="fleet-address">Tailnet address or pairing link</label>
+    <label htmlFor="fleet-address">Machine name, address, or pairing link</label>
     {expectedPairing && <p className="pairing-banner">
       Pairing <strong>{expectedPairing.displayName}</strong> · expected host ID <code>{expectedPairing.hostId.slice(0, 8)}</code>
     </p>}
     <input id="fleet-address" type="text" autoFocus inputMode="url" enterKeyHint="go" autoCapitalize="none"
       autoComplete="off" autoCorrect="off" spellCheck={false}
       aria-describedby="fleet-address-help fleet-address-status" aria-invalid={Boolean(error || failure)}
-      placeholder="machine.tailnet.ts.net:8443 or paste pairing link" value={input} disabled={checking} onChange={event => {
+      placeholder="nas or nas.tailnet.ts.net:8443" value={input} disabled={checking} onChange={event => {
         setInput(event.target.value);
         setExpectedPairing(null);
         setVerified(null);
@@ -190,7 +191,7 @@ export function AddMachineForm({
         setCopied(false);
       }} />
     <p id="fleet-address-help" className="field-help">
-      Enter a MagicDNS address (e.g. nas.tail1234.ts.net:8443) or paste output from <code>homebase pair</code>.
+      Short names like <code>nas</code> expand automatically on this tailnet, or paste a <code>homebase pair</code> link.
     </p>
     <div id="fleet-address-status" aria-live="polite">
       {verified && !verified.endpointMoveFrom && <p className="verified">
@@ -202,11 +203,23 @@ export function AddMachineForm({
       {error && <p className="form-error">{error}</p>}
       {failure?.state === 'cant-reach' && <>
         <p className="form-error">Can’t reach {failure.address}.</p>
-        <p>On that machine, add this page’s origin to config.json, then restart Homebase:</p>
+        <div className="quick-connect-box">
+          <p><strong>Fastest (from this browser):</strong> open that machine to allow this Fleet page in one tap — no SSH or restart needed.</p>
+          <a className="button primary connect-link" href={buildAllowLink(failure.address, location.origin)}>
+            Allow on {failure.address.split('.')[0]} →
+          </a>
+        </div>
+        <p className="field-help">Or run on that machine via SSH:</p>
+        <div className="origin-entry">
+          <code>{cliCommand}</code>
+          {typeof navigator.clipboard?.writeText === 'function' &&
+            <button type="button" className="text-button" onClick={() => copy('cmd', cliCommand)}>{copied === 'cmd' ? 'Copied' : 'Copy'}</button>}
+        </div>
+        <p className="field-help">Or add to config.json (Homebase 2.1):</p>
         <div className="origin-entry">
           <code>{snippet}</code>
           {typeof navigator.clipboard?.writeText === 'function' &&
-            <button type="button" className="text-button" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>}
+            <button type="button" className="text-button" onClick={() => copy('json', snippet)}>{copied === 'json' ? 'Copied' : 'Copy'}</button>}
         </div>
       </>}
       {failure?.state === 'not-authorized' && <p className="form-error">No access: {failureNote(failure)}</p>}

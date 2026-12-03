@@ -68,7 +68,7 @@ test('crossOriginAllowed rejects lookalike origins', () => {
 test('crossOriginAllowed only covers the fleet read paths and GET/OPTIONS', () => {
   assert.deepEqual(FLEET_READ_PATHS, [identity, summary]);
   assert.ok(Object.isFrozen(FLEET_READ_PATHS));
-  for (const pathname of ['/api/v1/status', '/api/v1/discovery', '/api/v1/storage', '/api/status', '/api/v1/summary/x']) {
+  for (const pathname of ['/api/v1/status', '/api/v1/discovery', '/api/v1/fleet/origins', '/api/v1/storage', '/api/status', '/api/v1/summary/x']) {
     assert.equal(crossOriginAllowed({...request, pathname}), false, pathname);
   }
   for (const method of ['POST', 'DELETE']) {

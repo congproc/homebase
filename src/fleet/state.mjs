@@ -51,20 +51,28 @@ function addressHost(address) {
   return colon === -1 ? address : address.slice(0, colon);
 }
 
-export function validateFleetAddress(input, pageHostname = null) {
+export function validateFleetAddress(input, pageHostname = null, defaultPort = null) {
   const trimmed = typeof input === 'string' ? input.trim() : '';
   if (/^\[?[0-9a-f:]+\]?(?::\d+)?$/i.test(trimmed) && (trimmed.match(/:/g)?.length ?? 0) >= 2) {
     return {ok: false, error: 'Enter a Tailscale MagicDNS name (like nas.tail1234.ts.net:8443), not an IP address.'};
   }
   const address = normalizeAddress(trimmed);
   if (!address) {
-    return {ok: false, error: 'Enter just the address, like nas.tail1234.ts.net:8443 (no http://, no path).'};
+    return {ok: false, error: 'Enter a machine name or address, like nas or nas.tail1234.ts.net:8443 (no http://, no path).'};
   }
   const host = addressHost(address);
   if (IPV4_RE.test(host)) {
     return {ok: false, error: 'Enter a Tailscale MagicDNS name (like nas.tail1234.ts.net:8443), not an IP address.'};
   }
   const pageTailnet = tailnetSuffix(pageHostname);
+  // Expand single-label short names (e.g. "nas" or "nas:9443") onto the current tailnet.
+  if (pageTailnet && !host.includes('.') && LABEL_RE.test(host)) {
+    const colon = address.lastIndexOf(':');
+    const explicitPort = colon === -1 ? null : address.slice(colon + 1);
+    const port = explicitPort ?? (defaultPort && defaultPort !== '443' ? String(defaultPort) : null);
+    const expanded = port ? `${host}.${pageTailnet}:${port}` : `${host}.${pageTailnet}`;
+    return {ok: true, address: expanded};
+  }
   const hostTailnet = tailnetSuffix(host);
   if (pageTailnet) {
     if (hostTailnet !== pageTailnet) {
@@ -74,6 +82,32 @@ export function validateFleetAddress(input, pageHostname = null) {
     return {ok: false, error: 'Enter a Tailscale MagicDNS name ending in .ts.net (e.g. nas.tail1234.ts.net:8443).'};
   }
   return {ok: true, address};
+}
+
+export function parseAllowOriginHash(hash, pageHostname = null) {
+  if (typeof hash !== 'string' || !hash.startsWith('#allow=')) return null;
+  let decoded;
+  try {
+    decoded = decodeURIComponent(hash.slice('#allow='.length)).trim();
+  } catch {
+    return {ok: false, error: 'Invalid allow-origin link.'};
+  }
+  const origin = parseExactHttpsOrigin(decoded);
+  if (!origin) return {ok: false, error: 'Allow-origin link must contain an exact HTTPS origin.'};
+  const host = new URL(origin).hostname;
+  const pageTailnet = tailnetSuffix(pageHostname);
+  const originTailnet = tailnetSuffix(host);
+  if (pageTailnet && originTailnet !== pageTailnet) {
+    return {ok: false, error: `Refused: ${origin} is not on ${pageTailnet}.`};
+  }
+  if (!originTailnet) {
+    return {ok: false, error: 'Refused: allow-origin links only accept Tailscale MagicDNS origins.'};
+  }
+  return {ok: true, origin, label: host.split('.')[0]};
+}
+
+export function buildAllowLink(targetAddress, myOrigin) {
+  return `https://${targetAddress}/fleet#allow=${encodeURIComponent(myOrigin)}`;
 }
 
 function parseExactHttpsOrigin(value) {

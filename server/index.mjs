@@ -2,10 +2,12 @@ import {requestAccess, socketUid} from './access.mjs';
 import {createV1Router, errorEnvelope, V1_POST} from './api-v1.mjs';
 import {createAudit} from './audit.mjs';
 import {authorize} from './authz.mjs';
-import {config, ROOT} from './config.mjs';
+import {config, CONFIG_PATH, ROOT} from './config.mjs';
 import {corsHeaders, fleetConnectSrc, FLEET_READ_PATHS} from './cors.mjs';
 import {createDiscovery} from './discovery.mjs';
+import {createFleetOrigins} from './fleet-origins.mjs';
 import {loadIdentity} from './identity.mjs';
+import {buildPairingUrl} from './pair.mjs';
 import {prepareServeSocket, listenServeSocket} from './serve-socket.mjs';
 import {getPowerState, savePowerSettings} from './services.mjs';
 import {getTraffic, updateControl} from './traffic.mjs';
@@ -269,7 +271,7 @@ async function handlePost(pathname, p) {
   await collect({refreshDocker: kind === 'docker'}); return {output: r.output};
 }
 
-const POST_PATHS = new Set(V1_POST.map(suffix => `/api/${suffix}`));
+const POST_PATHS = new Set(V1_POST.filter(suffix => suffix !== 'fleet/origins').map(suffix => `/api/${suffix}`));
 
 function checkToken(headers) {
   const supplied = Buffer.from(String(headers['x-server-token'] || '')), expected = Buffer.from(token);
@@ -293,6 +295,7 @@ async function readBody(req) {
 }
 
 const discovery = createDiscovery({enabled: config.discovery.enabled, remoteOrigin: config.tailscale.origin});
+const fleetOrigins = createFleetOrigins({configPath: CONFIG_PATH, initialOrigins: config.access.allowedOrigins});
 const v1 = createV1Router({
   identity, agentVersion: VERSION, platform: PLATFORM,
   features: () => snapshot?.features ?? resolveFeatures(detectFeatures({...featureConfig, which: {}}), config.features),
@@ -311,6 +314,39 @@ const v1 = createV1Router({
     };
   },
   discovery: opts => discovery.list(opts),
+  fleetOrigins: {
+    get: async () => {
+      const origins = fleetOrigins.list();
+      const endpoint = config.tailscale.origin ?? null;
+      let pairingUrl = null;
+      if (identity && endpoint) {
+        try {
+          pairingUrl = buildPairingUrl({hostId: identity.hostId, displayName: identity.displayName, endpoint}, origins[0] ?? endpoint);
+        } catch {}
+      }
+      return {origins, endpoint, pairingUrl};
+    },
+    post: async payload => {
+      if (payload?.action === 'add') {
+        const {origin, origins} = await fleetOrigins.add(payload.origin);
+        record(`Fleet origin allowed: ${origin}`);
+        const endpoint = config.tailscale.origin ?? null;
+        let pairingUrl = null;
+        if (identity && endpoint) {
+          try {
+            pairingUrl = buildPairingUrl({hostId: identity.hostId, displayName: identity.displayName, endpoint}, origin);
+          } catch {}
+        }
+        return {origins, endpoint, pairingUrl};
+      }
+      if (payload?.action === 'remove') {
+        const {origin, origins} = await fleetOrigins.remove(payload.origin);
+        record(`Fleet origin removed: ${origin}`);
+        return {origins, endpoint: config.tailscale.origin ?? null};
+      }
+      throw new Error('Unsupported action');
+    },
+  },
   legacyPost: handlePost,
   checkToken,
   authorize,
@@ -321,7 +357,8 @@ async function handle(req, res, transport) {
   const url = URL.parse(req.url, 'http://localhost');
   const pathname = url?.pathname ?? '';
   const {method} = req;
-  const cors = transport === 'serve' ? corsHeaders({method, pathname, origin: req.headers.origin, allowedOrigins: config.access.allowedOrigins}) : null;
+  const allowedOrigins = fleetOrigins.list();
+  const cors = transport === 'serve' ? corsHeaders({method, pathname, origin: req.headers.origin, allowedOrigins}) : null;
   if (cors) for (const [name, value] of Object.entries(cors)) res.setHeader(name, value);
   const preflight = cors !== null && method === 'OPTIONS';
   const isV1 = pathname.startsWith('/api/v1/');
@@ -336,7 +373,7 @@ async function handle(req, res, transport) {
     return body;
   };
   try {
-    const access = requestAccess(req.headers, {transport, uid: transport === 'tcp' ? await socketUid(req.socket) : undefined, pathname, method});
+    const access = requestAccess(req.headers, {transport, uid: transport === 'tcp' ? await socketUid(req.socket) : undefined, pathname, method, allowedOrigins});
     if (!access.allowed) {
       attemptedLogin = access.attemptedLogin;
       return reply(403, isV1 ? errorEnvelope(v1Host, 'forbidden', access.error) : {error: access.error});
@@ -344,7 +381,7 @@ async function handle(req, res, transport) {
     actor = access.actor;
     if (preflight) return res.writeHead(204, SECURITY_HEADERS).end();
     if (pathname === '/api' || pathname.startsWith('/api/')) {
-      if (!((method === 'GET' || method === 'OPTIONS') && (FLEET_READ_PATHS.includes(pathname) || pathname === '/api/v1/discovery'))) await markViewed();
+      if (!((method === 'GET' || method === 'OPTIONS') && (FLEET_READ_PATHS.includes(pathname) || pathname === '/api/v1/discovery' || pathname === '/api/v1/fleet/origins'))) await markViewed();
       if (isV1) {
         const {status, body} = await v1.handle({method, pathname, url, headers: req.headers, readBody: readRequestBody, actor});
         return reply(status, body);

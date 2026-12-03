@@ -1,15 +1,16 @@
 import {useCallback, useEffect, useId, useLayoutEffect, useRef, useState} from 'react';
 import {LogoMark, useStatusFavicon} from '../components/brand';
 import {AddMachineForm} from './AddMachineForm';
-import {failureNote, fetchResult, lookupIdentity} from './api';
+import {failureNote, fetchResult, lookupIdentity, mutateFleetOrigin} from './api';
 import type {Failure} from './api';
 import {DiscoveryPanel} from './DiscoveryPanel';
 import {ago, when} from './format.mjs';
 import {RegistryTransfer} from './RegistryTransfer';
+import {SharePanel} from './SharePanel';
 import {
   addMachine, classify, clearSnapshot, diskLevel, isHostId, isStale, loadRegistry, loadSnapshots,
-  normalizeAddress, parsePairingInput, POLL_MS, removeMachine, renameMachine, saveRegistry,
-  saveSnapshot, STALE_MS, trustMachine, updateMachineEndpoint,
+  normalizeAddress, parseAllowOriginHash, parsePairingInput, POLL_MS, removeMachine, renameMachine,
+  saveRegistry, saveSnapshot, STALE_MS, trustMachine, updateMachineEndpoint,
 } from './state.mjs';
 import type {Machine, PairingPayload, Snapshot} from './state.mjs';
 
@@ -25,7 +26,8 @@ type CardStatus =
   | {state: 'identity-changed'; newHostId: string; newDisplayName: string | null};
 type Level = 'ok' | 'warn' | 'critical';
 type ReportedLevel = Level | 'pending';
-type ActivePanel = null | 'add' | 'discover' | 'transfer';
+type ActivePanel = null | 'add' | 'discover' | 'transfer' | 'share';
+type AllowRequest = {origin: string; label: string};
 
 const statusLabel = {
   connecting: 'Connecting',
@@ -296,18 +298,31 @@ function cardKey(address: string | null, hostId: string | null) {
 
 type FocusTarget = {kind: 'add-button' | 'added-card'} | {kind: 'after-remove'; index: number};
 
-function consumeHashPairing(local: boolean): {pairing: PairingPayload | null; error: string} {
-  if (local || !location.hash.startsWith('#pair=')) return {pairing: null, error: ''};
-  const parsed = parsePairingInput(location.hash);
-  window.history.replaceState(null, '', location.pathname + location.search);
-  if (!parsed) return {pairing: null, error: ''};
-  return parsed.ok ? {pairing: parsed.pairing, error: ''} : {pairing: null, error: parsed.error};
+function consumeInitialHash(local: boolean): {pairing: PairingPayload | null; allow: AllowRequest | null; error: string} {
+  if (local) return {pairing: null, allow: null, error: ''};
+  if (location.hash.startsWith('#pair=')) {
+    const parsed = parsePairingInput(location.hash);
+    window.history.replaceState(null, '', location.pathname + location.search);
+    if (!parsed) return {pairing: null, allow: null, error: ''};
+    return parsed.ok
+      ? {pairing: parsed.pairing, allow: null, error: ''}
+      : {pairing: null, allow: null, error: parsed.error};
+  }
+  if (location.hash.startsWith('#allow=')) {
+    const parsed = parseAllowOriginHash(location.hash, location.hostname);
+    window.history.replaceState(null, '', location.pathname + location.search);
+    if (!parsed) return {pairing: null, allow: null, error: ''};
+    return parsed.ok
+      ? {pairing: null, allow: {origin: parsed.origin, label: parsed.label}, error: ''}
+      : {pairing: null, allow: null, error: parsed.error};
+  }
+  return {pairing: null, allow: null, error: ''};
 }
 
 export function FleetPage() {
   const local = location.protocol === 'http:';
   const selfAddress = local ? null : normalizeAddress(location.host);
-  const [initialHash] = useState(() => consumeHashPairing(local));
+  const [initialHash] = useState(() => consumeInitialHash(local));
   const [selfHostId, setSelfHostId] = useState(loadSelfHostId);
   const [selfDisplayName, setSelfDisplayName] = useState(() => location.hostname.split('.')[0] || 'homebase');
   const [machines, setMachines] = useState(() => loadRegistry(storage));
@@ -315,6 +330,9 @@ export function FleetPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [panel, setPanel] = useState<ActivePanel>(() => initialHash.pairing ? 'add' : null);
   const [pendingPairing, setPendingPairing] = useState<PairingPayload | null>(() => initialHash.pairing);
+  const [pendingAllow, setPendingAllow] = useState<AllowRequest | null>(() => initialHash.allow);
+  const [allowing, setAllowing] = useState(false);
+  const [allowError, setAllowError] = useState('');
   const [pairNotice, setPairNotice] = useState(() => initialHash.error);
   const [editing, setEditing] = useState(false);
   const [levels, setLevels] = useState<Record<string, ReportedLevel>>({});
@@ -424,6 +442,22 @@ export function FleetPage() {
     document.title = `${attention ? `(${attention}) ` : ''}Fleet · Homebase`;
   }, [attention]);
 
+  async function confirmAllowOrigin() {
+    if (!pendingAllow || allowing) return;
+    setAllowing(true);
+    setAllowError('');
+    const result = await mutateFleetOrigin('add', pendingAllow.origin);
+    setAllowing(false);
+    if (!result.ok) {
+      setAllowError(result.error);
+      return;
+    }
+    const targetUrl = result.data.pairingUrl && result.data.pairingUrl.startsWith(`${pendingAllow.origin}/fleet#pair=`)
+      ? result.data.pairingUrl
+      : `${pendingAllow.origin}/fleet`;
+    window.location.assign(targetUrl);
+  }
+
   return <main className="fleet">
     <header className="fleet-header">
       <a className="brand" href="/" title="This machine’s dashboard">
@@ -460,6 +494,23 @@ export function FleetPage() {
       <p>{pairNotice}</p>
       <button type="button" className="text-button" onClick={() => setPairNotice('')}>Dismiss</button>
     </div>}
+    {pendingAllow && <section className="panel-card allow-card" aria-label="Allow Fleet access">
+      <h2>Allow <code>{pendingAllow.label}</code> to see this machine?</h2>
+      <p>
+        This adds <code>{pendingAllow.origin}</code> to <code>access.allowedOrigins</code> right away (no restart needed).
+        It grants read-only Fleet summary access; your Tailscale login and role still apply.
+      </p>
+      {allowError && <p className="form-error">{allowError}</p>}
+      <div className="form-actions">
+        <button type="button" className="button primary" disabled={allowing} onClick={() => void confirmAllowOrigin()}>
+          {allowing ? 'Allowing…' : `Allow & return to ${pendingAllow.label}`}
+        </button>
+        <button type="button" className="text-button" disabled={allowing} onClick={() => {
+          setPendingAllow(null);
+          setAllowError('');
+        }}>Cancel</button>
+      </div>
+    </section>}
     {local && <p className="local-note">Open the fleet page through your tailnet address to see other machines.</p>}
     <div className="cards" ref={cardsRef}>
       <FleetCard key={selfKey} machineKey={selfKey} address={null} hostId={selfHostId}
@@ -501,6 +552,7 @@ export function FleetPage() {
       </button>
       <div className="secondary-actions">
         <button type="button" className="button" onClick={() => setPanel('discover')}>Find on tailnet</button>
+        <button type="button" className="button" onClick={() => setPanel('share')}>Pair / Access</button>
         <button type="button" className="button" onClick={() => setPanel('transfer')}>Import / Export</button>
       </div>
     </div>}
@@ -521,6 +573,7 @@ export function FleetPage() {
       onAdd={machine => handleAddMachine(machine, false)}
       onUpdateEndpoint={(hostId, newAddress, displayName) => handleUpdateEndpoint(hostId, newAddress, displayName, false)}
     />}
+    {!local && panel === 'share' && <SharePanel onClose={closePanel} />}
     {!local && panel === 'transfer' && <RegistryTransfer
       machines={machines}
       selfAddress={selfAddress}

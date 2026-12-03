@@ -114,7 +114,7 @@ test('every operation declares a valid x-homebase-role and a unique operationId'
 
 test('every POST operation declares both required security headers and application/json body', () => {
   const posts = allOperations(doc).filter(entry => entry.method === 'post');
-  assert.equal(posts.length, 8);
+  assert.equal(posts.length, 9);
 
   for (const {path, op} of posts) {
     const resolvedParams = (op.parameters || []).map(p => (p.$ref ? resolvePointer(doc, p.$ref) : p));

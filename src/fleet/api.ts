@@ -144,6 +144,76 @@ export async function probeCandidatesBounded(
   }));
 }
 
+export type FleetOriginsResponse = {
+  origins: string[];
+  endpoint: string | null;
+  pairingUrl: string | null;
+};
+
+export async function fetchFleetOrigins(
+  signal?: AbortSignal,
+): Promise<{ok: true; data: FleetOriginsResponse} | {ok: false; error: string; forbidden?: boolean}> {
+  const {signal: combined, cleanup} = combineSignal(signal, 6000);
+  try {
+    const response = await fetch('/api/v1/fleet/origins', {cache: 'no-store', signal: combined});
+    if (response.status === 403) {
+      return {ok: false, forbidden: true, error: 'Only the owner of this machine can manage allowed fleet origins.'};
+    }
+    if (!response.ok) return {ok: false, error: `Could not load fleet origins (HTTP ${response.status}).`};
+    const body = await response.json();
+    const data = body?.data;
+    if (!data || !Array.isArray(data.origins)) return {ok: false, error: 'Unexpected response from host.'};
+    return {ok: true, data: data as FleetOriginsResponse};
+  } catch {
+    return {ok: false, error: 'Could not reach this host.'};
+  } finally {
+    cleanup();
+  }
+}
+
+export async function mutateFleetOrigin(
+  action: 'add' | 'remove',
+  origin: string,
+  signal?: AbortSignal,
+): Promise<{ok: true; data: FleetOriginsResponse} | {ok: false; error: string}> {
+  const {signal: combined, cleanup} = combineSignal(signal, 8000);
+  try {
+    const statusRes = await fetch('/api/v1/status', {cache: 'no-store', signal: combined});
+    if (statusRes.status === 403) return {ok: false, error: 'Only the owner of this machine can allow fleet origins.'};
+    if (!statusRes.ok) return {ok: false, error: `Could not verify host session (HTTP ${statusRes.status}).`};
+    const statusBody = await statusRes.json();
+    const hostId = statusBody?.hostId;
+    const token = statusBody?.data?.token;
+    if (typeof hostId !== 'string' || typeof token !== 'string') {
+      return {ok: false, error: 'Host session token unavailable.'};
+    }
+
+    const response = await fetch('/api/v1/fleet/origins', {
+      method: 'POST',
+      cache: 'no-store',
+      signal: combined,
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Server-Token': token,
+        'X-Homebase-Host': hostId,
+      },
+      body: JSON.stringify({action, origin}),
+    });
+    const body = await response.json().catch(() => null);
+    if (!response.ok) {
+      const msg = body?.error?.message || `Request failed (HTTP ${response.status}).`;
+      return {ok: false, error: msg};
+    }
+    const data = body?.data;
+    if (!data || !Array.isArray(data.origins)) return {ok: false, error: 'Unexpected response from host.'};
+    return {ok: true, data: data as FleetOriginsResponse};
+  } catch {
+    return {ok: false, error: 'Could not update allowed origins on this host.'};
+  } finally {
+    cleanup();
+  }
+}
+
 export function failureNote({state, status}: Failure): string {
   if (state === 'cant-reach') return CANT_REACH_HINT;
   if (state === 'not-authorized') {

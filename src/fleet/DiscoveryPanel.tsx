@@ -1,6 +1,7 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {fetchDiscovery, probeCandidatesBounded} from './api';
 import type {CandidateProbeResult, DiscoveryCandidate} from './api';
+import {buildAllowLink} from './state.mjs';
 import type {Machine} from './state.mjs';
 
 export function DiscoveryPanel({
@@ -25,7 +26,7 @@ export function DiscoveryPanel({
   const [results, setResults] = useState<Record<string, CandidateProbeResult>>({});
   const [copied, setCopied] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
-  const snippet = `"access": {"allowedOrigins": ["${location.origin}"]}`;
+  const cliCommand = `homebase allow ${location.origin}`;
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -96,18 +97,20 @@ export function DiscoveryPanel({
   const checkedCount = Object.keys(results).length;
   const verifiedItems: Array<Extract<CandidateProbeResult, {state: 'verified'}>> = [];
   const noAccessItems: Array<Extract<CandidateProbeResult, {state: 'not-authorized' | 'not-compatible'}>> = [];
-  let unreachableCount = 0;
+  const onlineUnreached: DiscoveryCandidate[] = [];
+  let offlineCount = 0;
 
   for (const candidate of candidates) {
     const res = results[candidate.dnsName];
     if (!res) continue;
     if (res.state === 'verified') verifiedItems.push(res);
     else if (res.state === 'not-authorized' || res.state === 'not-compatible') noAccessItems.push(res);
-    else unreachableCount++;
+    else if (res.state === 'cant-reach' && candidate.online && candidate.addresses.length > 0) onlineUnreached.push(candidate);
+    else offlineCount++;
   }
 
   function copySnippet() {
-    void navigator.clipboard?.writeText(snippet).then(() => setCopied(true), () => {});
+    void navigator.clipboard?.writeText(cliCommand).then(() => setCopied(true), () => {});
   }
 
   return <section className="panel-card" aria-label="Discover machines on tailnet">
@@ -184,15 +187,32 @@ export function DiscoveryPanel({
       ))}
     </ul>}
 
-    {phase === 'done' && unreachableCount > 0 && <div className="discovery-footnote">
+    {onlineUnreached.length > 0 && <div className="discovery-footnote">
       <p className="field-help">
-        {unreachableCount} other {unreachableCount === 1 ? 'peer' : 'peers'} did not answer (offline, not running Homebase 2.1+, or missing this origin in <code>access.allowedOrigins</code>):
+        Online peers that haven’t allowed this Fleet page yet (or don’t run Homebase):
       </p>
+      <ul className="discovery-list">
+        {onlineUnreached.map(candidate => (
+          <li key={candidate.dnsName} className="discovery-item">
+            <div className="discovery-meta">
+              <strong>{candidate.name}</strong>
+              <span className="discovery-sub"><code>{candidate.addresses[0]}</code> · {candidate.os}</span>
+            </div>
+            <a className="button connect-link" href={buildAllowLink(candidate.addresses[0], location.origin)}>
+              Allow →
+            </a>
+          </li>
+        ))}
+      </ul>
       <div className="origin-entry">
-        <code>{snippet}</code>
+        <code>{cliCommand}</code>
         {typeof navigator.clipboard?.writeText === 'function' &&
           <button type="button" className="text-button" onClick={copySnippet}>{copied ? 'Copied' : 'Copy'}</button>}
       </div>
     </div>}
+
+    {phase === 'done' && offlineCount > 0 && <p className="field-help">
+      {offlineCount} offline {offlineCount === 1 ? 'peer' : 'peers'} skipped.
+    </p>}
   </section>;
 }

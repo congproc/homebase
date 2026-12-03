@@ -80,7 +80,13 @@ export function tailnetSuffix(hostname: unknown): string | null;
 export function validateFleetAddress(
   input: unknown,
   pageHostname?: string | null,
+  defaultPort?: string | number | null,
 ): {ok: true; address: string} | {ok: false; error: string};
+export function parseAllowOriginHash(
+  hash: unknown,
+  pageHostname?: string | null,
+): {ok: true; origin: string; label: string} | {ok: false; error: string} | null;
+export function buildAllowLink(targetAddress: string, myOrigin: string): string;
 export function parsePairingInput(
   raw: unknown,
 ): {ok: true; pairing: PairingPayload} | {ok: false; error: string} | null;

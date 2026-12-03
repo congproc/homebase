@@ -38,12 +38,19 @@ async function waitFor(check, message, timeoutMs) {
   assert.fail(message);
 }
 
-async function request(socketPath, path, {method = 'GET', origin, login = owner} = {}) {
-  const headers = {host: 'localhost', 'x-forwarded-host': forwardedHost, 'tailscale-user-login': login};
+async function request(socketPath, path, {method = 'GET', origin, login = owner, headers: extra = {}, body: payload} = {}) {
+  const headers = {host: 'localhost', 'x-forwarded-host': forwardedHost, 'tailscale-user-login': login, ...extra};
   if (origin !== undefined) headers.origin = origin;
+  const rawBody = payload === undefined ? null : JSON.stringify(payload);
+  if (rawBody !== null) {
+    headers['content-type'] = 'application/json';
+    headers['content-length'] = Buffer.byteLength(rawBody);
+  }
   const res = await new Promise((resolve, reject) => {
-    http.request({socketPath, path, method, headers, agent: false, signal: AbortSignal.timeout(5000)}, resolve)
-      .once('error', reject).end();
+    const req = http.request({socketPath, path, method, headers, agent: false, signal: AbortSignal.timeout(5000)}, resolve)
+      .once('error', reject);
+    if (rawBody !== null) req.write(rawBody);
+    req.end();
   });
   res.setEncoding('utf8');
   let body = '';
@@ -152,4 +159,45 @@ test('Fleet Glance Serve pipeline enforces access, CORS, audit and CSP', {timeou
   const dashboard = await request(socketPath, '/');
   assert.equal(dashboard.status, 200);
   assert.match(dashboard.headers['content-security-policy'], /connect-src 'self';/);
+
+  // Live hot-reload of access.allowedOrigins via owner-only same-origin POST /api/v1/fleet/origins
+  const dynamicOrigin = 'https://new-hub.tail7113f8.ts.net:8443';
+  const beforeAdd = await request(socketPath, summaryPath, {origin: dynamicOrigin});
+  assert.equal(beforeAdd.status, 403);
+
+  const statusRes = await request(socketPath, '/api/v1/status');
+  const statusJson = JSON.parse(statusRes.body);
+  const {hostId, data: {token}} = statusJson;
+  const postHeaders = {'x-server-token': token, 'x-homebase-host': hostId};
+
+  // Viewer cannot read or mutate fleet origins
+  const viewerOrigins = await request(socketPath, '/api/v1/fleet/origins', {login: 'viewer@example.com'});
+  assert.equal(viewerOrigins.status, 403);
+
+  // Owner adds dynamicOrigin -> takes effect immediately with zero restart
+  const addRes = await request(socketPath, '/api/v1/fleet/origins', {
+    method: 'POST',
+    origin: `https://${forwardedHost}`,
+    headers: postHeaders,
+    body: {action: 'add', origin: dynamicOrigin},
+  });
+  assert.equal(addRes.status, 200, addRes.body);
+  const addBody = JSON.parse(addRes.body);
+  assert.ok(addBody.data.origins.includes(dynamicOrigin));
+  assert.ok(addBody.data.pairingUrl.startsWith(`${dynamicOrigin}/fleet#pair=`));
+
+  const afterAdd = await request(socketPath, summaryPath, {origin: dynamicOrigin});
+  assert.equal(afterAdd.status, 200);
+  assert.equal(afterAdd.headers['access-control-allow-origin'], dynamicOrigin);
+
+  // Removing immediately revokes cross-origin access
+  const removeRes = await request(socketPath, '/api/v1/fleet/origins', {
+    method: 'POST',
+    origin: `https://${forwardedHost}`,
+    headers: postHeaders,
+    body: {action: 'remove', origin: dynamicOrigin},
+  });
+  assert.equal(removeRes.status, 200);
+  const afterRemove = await request(socketPath, summaryPath, {origin: dynamicOrigin});
+  assert.equal(afterRemove.status, 403);
 });

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import test from 'node:test';
-import {parseCliArgs, runPair} from '../server/cli.mjs';
+import {parseCliArgs, runOriginMutation, runPair} from '../server/cli.mjs';
 import {buildPairingPayload, buildPairingUrl, parseHttpsOrigin} from '../server/pair.mjs';
 
 const hostId = '550e8400-e29b-41d4-a716-446655440000';
@@ -52,13 +55,17 @@ test('parseCliArgs parses pair flags and rejects unknown options', () => {
   assert.deepEqual(parseCliArgs([]), {command: 'help'});
   assert.deepEqual(parseCliArgs(['--help']), {command: 'help'});
   assert.deepEqual(parseCliArgs(['other']), {command: 'unknown', value: 'other'});
-  assert.deepEqual(parseCliArgs(['pair']), {command: 'pair', fleetOrigin: undefined, json: false, urlOnly: false});
-  assert.deepEqual(parseCliArgs(['pair', '--fleet-origin', fleetOrigin, '--json']), {
-    command: 'pair', fleetOrigin, json: true, urlOnly: false,
+  assert.deepEqual(parseCliArgs(['pair']), {command: 'pair', fleetOrigin: undefined, allow: false, restart: true, json: false, urlOnly: false});
+  assert.deepEqual(parseCliArgs(['pair', '--fleet-origin', fleetOrigin, '--allow', '--json']), {
+    command: 'pair', fleetOrigin, allow: true, restart: true, json: true, urlOnly: false,
   });
-  assert.deepEqual(parseCliArgs(['pair', `--fleet-origin=${fleetOrigin}`, '--url-only']), {
-    command: 'pair', fleetOrigin, json: false, urlOnly: true,
+  assert.deepEqual(parseCliArgs(['pair', `--fleet-origin=${fleetOrigin}`, '--url-only', '--no-restart']), {
+    command: 'pair', fleetOrigin, allow: false, restart: false, json: false, urlOnly: true,
   });
+  assert.deepEqual(parseCliArgs(['allow', fleetOrigin]), {command: 'allow', origin: fleetOrigin, restart: true});
+  assert.deepEqual(parseCliArgs(['disallow', fleetOrigin, '--no-restart']), {command: 'disallow', origin: fleetOrigin, restart: false});
+  assert.deepEqual(parseCliArgs(['origins', '--json']), {command: 'origins', json: true});
+  assert.throws(() => parseCliArgs(['allow']), /requires an exact https/);
   assert.throws(() => parseCliArgs(['pair', '--fleet-origin']), /requires an HTTPS origin/);
   assert.throws(() => parseCliArgs(['pair', '--bogus']), /Unknown option/);
 });
@@ -89,10 +96,41 @@ test('runPair defaults to first allowedOrigin, prints QR or JSON, and warns when
   const otherFleet = 'https://other-hub.tail7113f8.ts.net:8443';
   const warnOut = await runPair({fleetOrigin: otherFleet, hostConfig: baseConfig, loadHostIdentity});
   assert.ok(warnOut.includes(`not yet in this host's access.allowedOrigins`));
-  assert.ok(warnOut.includes(`"${otherFleet}"`));
+  assert.ok(warnOut.includes(`homebase allow ${otherFleet}`));
 
   await assert.rejects(
     () => runPair({hostConfig: {tailscale: {}, access: {allowedOrigins: []}}, loadHostIdentity}),
     /Tailscale HTTPS origin is not configured/,
   );
+});
+
+test('runOriginMutation and runPair --allow persist allowedOrigins and restart service', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hb-cli-pair-'));
+  t.after(() => rm(dir, {recursive: true, force: true}));
+  const configPath = join(dir, 'config.json');
+  await writeFile(configPath, JSON.stringify({tailscale: {origin: endpoint}}));
+
+  let restarts = 0;
+  const restartService = async () => { restarts++; return true; };
+
+  const addedMsg = await runOriginMutation({action: 'add', origin: fleetOrigin, configPath, restartService});
+  assert.match(addedMsg, /Allowed .* and restarted Homebase/);
+  assert.equal(restarts, 1);
+
+  const removedMsg = await runOriginMutation({action: 'remove', origin: fleetOrigin, configPath, restartService});
+  assert.match(removedMsg, /Removed .* and restarted Homebase/);
+  assert.equal(restarts, 2);
+
+  const pairOut = await runPair({
+    fleetOrigin,
+    allow: true,
+    configPath,
+    restartService,
+    hostConfig: {tailscale: {origin: endpoint}, access: {allowedOrigins: []}},
+    loadHostIdentity: async () => ({hostId, displayName: 'cong-chan-linux'}),
+  });
+  assert.match(pairOut, /Added .* and restarted Homebase/);
+  assert.equal(restarts, 3);
+  const saved = JSON.parse(await readFile(configPath, 'utf8'));
+  assert.deepEqual(saved.access.allowedOrigins, [fleetOrigin]);
 });
