@@ -2,6 +2,7 @@ import {useState} from 'react';
 import {AlertTriangle, ArrowRight, Check, Cpu, Gauge, Info, Leaf, Lightbulb, RefreshCw, Rocket, Scale, Sparkles, Zap} from 'lucide-react';
 import {toast} from 'sonner';
 import {SetupCommand, Switch} from './components/ui';
+import {PowerSetupNotice} from './components/PowerSetup';
 import {Panel, Pill} from './components/panels';
 import {ago, apiPost, money, usePolled, watts} from './lib/format';
 
@@ -23,7 +24,7 @@ const monthly = (w: number, price: number | null, cur: string) => price ? money(
 const monthName = (key: string) => { const [y, m] = key.split('-').map(Number); return new Date(y, m - 1, 1).toLocaleDateString([], {month: 'long'}); };
 
 export function PowerProfilePanel({token, now}: {token?: string; now: number}) {
-  const [p, setP] = usePolled<ProfileState>('/api/profile', 10000);
+  const [p, setP, refresh] = usePolled<ProfileState>('/api/profile', 10000);
   const [edit, setDraft] = useState<Settings | null>(null), [busy, setBusy] = useState(false);
   if (!p) return null;
   const draft = edit ?? p.settings, mode = p.settings.mode, gpu = p.system.gpus[0];
@@ -82,7 +83,13 @@ export function PowerProfilePanel({token, now}: {token?: string; now: number}) {
           : 'Savings appear once the plug has measured time in both Performance and a lower profile.'}</p></div>}
       {p.switches.length > 0 && <div className="profile-log"><strong>Recent switches</strong><ul>{p.switches.slice(0, 5).map(s => <li key={s.at}><span className={`dot ${s.profile}`} />{PINFO[s.profile].label}<span className="dim"> · {s.reason} · {ago(Math.max(0, now - s.at))}</span></li>)}</ul></div>}
     </div>}
-    {!p.control && <SetupCommand hint="Power profiles need the updated admin setup. Run once on the server (asks for your password):" command={p.setupCommand} />}
+    {!p.control && <PowerSetupNotice
+      token={token}
+      title="Enable power profiles"
+      text="Confirm your password once to let Homebase switch CPU and GPU power profiles."
+      command={p.setupCommand}
+      onDone={() => { void refresh(); }}
+    />}
   </Panel>;
 }
 

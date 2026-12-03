@@ -1,7 +1,8 @@
 import {useCallback, useEffect, useState} from 'react';
 import {AlertTriangle, ArrowUpRight, Check, Clock, Globe, Info, Monitor, MonitorOff, Moon, Play, Power as PowerIcon, RefreshCw, ShieldCheck, Sun} from 'lucide-react';
 import {toast} from 'sonner';
-import {SetupCommand, Switch, useConfirm} from './components/ui';
+import {Switch, useConfirm} from './components/ui';
+import {PowerSetupNotice} from './components/PowerSetup';
 import {Empty, Panel, Pill, Skeleton} from './components/panels';
 import {apiPost, getCached, setCached, usePolled} from './lib/format';
 
@@ -55,7 +56,13 @@ function DesktopPanel({token}: {token?: string}) {
     </div>
       {d.running ? <button className="button danger-outline" disabled={!token || busy || !d.control} onClick={() => switchTo('off')}><MonitorOff size={14} className={busy ? 'spin' : ''} /> {busy ? 'Turning off…' : 'Turn off'}</button>
         : <button className="button primary" disabled={!token || busy || !d.control} onClick={() => switchTo('on')}>{busy ? <RefreshCw size={14} className="spin" /> : <Monitor size={14} />} {busy ? 'Starting…' : 'Turn on'}</button>}</div>
-    {!d.control && <SetupCommand hint="Needs the updated admin setup. Run once on the server (asks for your password):" command={d.setupCommand} />}
+    {!d.control && <PowerSetupNotice
+      token={token}
+      title="Enable desktop controls"
+      text="Confirm your password once to let Homebase turn the screen desktop on or off."
+      command={d.setupCommand}
+      onDone={() => { void refresh(); }}
+    />}
   </Panel>;
 }
 
@@ -98,14 +105,14 @@ export default function PowerPanel({mode, token}: {mode: 'services' | 'settings'
   const startup = (s: HostedService) => s.manual ? 'Running manually' : s.bootEnabled ? 'Starts at boot' : s.type === 'oneshot' ? 'Scheduled / on demand' : 'Not enabled at boot';
   const dirty = !!draft && JSON.stringify(draft) !== JSON.stringify(power.config);
   const active = power.services.filter(s => s.state === 'active'), blocking = power.services.filter(s => s.blockingNow);
-  const notice = (title: string, text: string) => <div className="setup-notice"><ShieldCheck size={20} /><div><strong>{title}</strong><p>{text}</p><SetupCommand command={power.setupCommand} /></div></div>;
+  const notice = (title: string, text: string) => <PowerSetupNotice token={token} title={title} text={text} command={power.setupCommand} onDone={() => { void refresh(); }} />;
 
   return <div className="power-view">
     {error && <div role="alert" className="error-banner">{error}</div>}
     {power.configError && <div className="error-banner">{power.configError}</div>}
-    {!power.installed && notice('One-time administrator setup', 'Monitoring is live. To save sleep settings from here, run this once in a terminal. It connects the dashboard to your existing sleep policy.')}
+    {!power.installed && notice('One-time administrator setup', 'Monitoring is live. Confirm your password once to let Homebase save sleep settings.')}
     {mode === 'services' && power.installed && !power.serviceControl && power.services.some(s => s.scope === 'system') &&
-      notice('Enable start/stop for system services', 'User services can be controlled now. System services such as Ollama need one more admin step: re-run the installer to add a rule that only allows start, stop, and restart of the custom units listed here.')}
+      notice('Enable start/stop for system services', 'User apps can be controlled now. Confirm your password once to also allow start, stop and restart for system services such as Ollama.')}
     {mode === 'services' ? <>
       <div className="power-summary">
         <div><span className="summary-icon"><Globe size={17} /></span><div><strong>{active.length}<small> / {power.services.length}</small></strong><span>services running</span></div></div>

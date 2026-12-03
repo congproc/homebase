@@ -1,5 +1,5 @@
 import {AlertTriangle, HardDrive, ShieldCheck, Thermometer} from 'lucide-react';
-import {SetupCommand} from './components/ui';
+import {PowerSetupNotice} from './components/PowerSetup';
 import {Empty, Panel, Skeleton} from './components/panels';
 import {AreaChart} from './components/charts';
 import UsagePanel from './UsagePanel';
@@ -82,9 +82,12 @@ export default function StoragePanel({d}: {d: Status | null}) {
       </a>;
     })}</div>
     <UsagePanel token={d.token} now={d.at} setupCommand={cmd} user={d.user} />
-    {needsSetup && <div className="setup-notice"><ShieldCheck size={20} /><div><strong>Turn on drive health checks</strong>
-      <p>Space, temperature, and speed are already live. To see drive wear and health warnings, open <strong>Host → Quick setup</strong> and enable Server controls with your password.</p>
-      {cmd && <details className="details-box compact"><summary>Or run in terminal</summary><SetupCommand command={cmd} /></details>}</div></div>}
+    {needsSetup && <PowerSetupNotice
+      token={d.token}
+      title="Turn on drive health checks"
+      text="Space, temperature, and speed are already live. Confirm your password once to see drive wear and health warnings."
+      command={cmd || undefined}
+    />}
     {!needsSetup && notInstalled && <div className="setup-notice"><ShieldCheck size={20} /><div><strong>Install drive health tools</strong>
       <p>Install <code>smartmontools</code> on this computer to see drive wear and health warnings. Readings appear automatically once installed.</p></div></div>}
     {disks.map(x => <DrivePanel key={x.name} d={x} />)}
