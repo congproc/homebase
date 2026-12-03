@@ -47,11 +47,10 @@ export function createIntegration({
   }
 
   async function invokeCollect() {
-    // A referenced timer (unlike AbortSignal.timeout) keeps the process alive, so a hung
-    // collector always times out instead of the event loop exiting with the run pending.
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(Object.assign(new Error('timeout'), {name: 'TimeoutError'})), timeoutMs);
-    const {signal} = controller;
+    const signal = AbortSignal.timeout(timeoutMs);
+    // AbortSignal.timeout's timer is unref'd: without this referenced timer a hung collector
+    // with no other pending I/O lets the event loop exit before the timeout ever fires.
+    const timer = setTimeout(() => {}, timeoutMs + 50);
     let onAbort = () => {};
     const abortPromise = new Promise((_, reject) => {
       onAbort = () => reject(signal.reason ?? Object.assign(new Error('timeout'), {name: 'TimeoutError'}));
