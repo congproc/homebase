@@ -36,11 +36,14 @@ export class TapoClient {
       const req = http.request({host: this.host, port: 80, path, method: 'POST', timeout: this.timeout, agent: false,
         headers: {'Content-Length': body.length, ...(cookie ? {Cookie: cookie} : {})}}, res => {
         const chunks = [];
-        res.on('data', c => chunks.push(c));
+        let size = 0;
+        res.on('data', c => { size += c.length; if (size > 65536) req.destroy(Error('The plug sent an unexpected reply')); else chunks.push(c); });
         res.on('end', () => resolve({status: res.statusCode, data: Buffer.concat(chunks), cookie: [res.headers['set-cookie'] || []].flat().join('; ')}));
         res.on('error', reject);
       });
       req.on('timeout', () => req.destroy(Error('The plug did not answer in time')));
+      const deadline = setTimeout(() => req.destroy(Error('The plug did not answer in time')), this.timeout * 2).unref();
+      req.on('close', () => clearTimeout(deadline));
       req.on('error', e => reject(e.code === 'EHOSTUNREACH' || e.code === 'ECONNREFUSED' ? Error(`Cannot reach the plug at ${this.host}`) : e));
       req.end(body);
     });

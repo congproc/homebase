@@ -48,7 +48,9 @@ function saveEnergy(file, {plug, tariff, householdKwh}) {
     if (!object(plug)) throw new Error('Enter the Tapo plug details or remove the plug');
     validatePlug(plug);
     const previous = object(energy.tapo) ? energy.tapo : {};
-    const password = resolvePassword(plug.password === '' ? undefined : plug.password, previous.password);
+    // A stored password is only reused for the same plug and account.
+    const sameAccount = previous.host === plug.host && previous.email === plug.email;
+    const password = resolvePassword(plug.password === '' ? undefined : plug.password, sameAccount ? previous.password : undefined);
     energy.tapo = {...previous, host: plug.host, email: plug.email, password};
   }
 
@@ -189,8 +191,15 @@ export function createSettings({configPath, hostname = os.hostname(), env = proc
       if (payload?.action === 'test-plug') return testPlug(payload);
       if (payload?.action !== 'save') throw new Error('Choose a valid settings action');
 
-      const file = await mutateConfigFile(configPath, current => saveSection(current, payload));
+      let changed = false;
+      const file = await mutateConfigFile(configPath, current => {
+        const next = saveSection(current, payload);
+        if (JSON.stringify(next) === JSON.stringify(current)) return undefined;
+        changed = true;
+        return next;
+      });
       const settings = view(file);
+      if (!changed) return {saved: true, restarting: false, unchanged: true, settings};
       audit?.record({actor: actor?.login ?? 'local', role: actor?.role ?? 'owner', transport: actor?.transport,
         method: 'POST', path: '/api/v1/settings', payload: {action: 'settings.save', id: payload.section}, outcome: 'ok'});
       const restarting = settings.restart.supported;

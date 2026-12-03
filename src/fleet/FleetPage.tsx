@@ -368,12 +368,15 @@ export function FleetPage() {
         const response = await fetch('/api/v1/setup', {cache: 'no-store', signal: controller.signal});
         if (!response.ok) return;
         const body = await response.json() as {data?: {tailscale?: {origin?: unknown}}};
-        const raw = typeof body?.data?.tailscale?.origin === 'string'
-          ? body.data.tailscale.origin.trim().replace(/\/+$/, '')
-          : '';
-        if (!controller.signal.aborted && /^https:\/\/[^/\s]+$/.test(raw)) {
-          setTailscaleOrigin(raw);
-        }
+        const raw = typeof body?.data?.tailscale?.origin === 'string' ? body.data.tailscale.origin.trim() : '';
+        let origin: string | null = null;
+        try {
+          const url = new URL(raw);
+          // Only a plain HTTPS origin on this machine's Tailscale name (*.ts.net).
+          if (url.protocol === 'https:' && !url.username && !url.password && url.hostname.endsWith('.ts.net')
+            && (url.pathname === '/' || url.pathname === '') && !url.search && !url.hash) origin = url.origin;
+        } catch { /* not a URL */ }
+        if (!controller.signal.aborted && origin) setTailscaleOrigin(origin);
       } catch {
         // Optional setup check; keep the fallback message.
       }

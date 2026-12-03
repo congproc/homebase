@@ -37,9 +37,9 @@ type SaveBody = EnergySave
   | {section: 'features'; overrides: Partial<Settings['features']>}
   | {section: 'discovery'; enabled: boolean};
 
-type SaveResult = {saved: true; restarting: boolean; settings: Settings};
+type SaveResult = {saved: true; restarting: boolean; unchanged?: boolean; settings: Settings};
 type PlugTestResult = {ok: true; model: string; name: string | null};
-type SettingsResult = {settings?: Settings; forbidden?: boolean; error?: string};
+type SettingsResult = {settings?: Settings; forbidden?: boolean; unsupported?: boolean; error?: string};
 
 const SETTINGS_URL = '/api/v1/settings';
 export const OWNER_ONLY_SETTINGS = 'Only the owner of this computer can change settings.';
@@ -67,6 +67,10 @@ export function useSettings(enabled = true) {
         const response = await fetch(SETTINGS_URL, {cache: 'no-store', signal: controller.signal});
         if (response.status === 403) {
           if (!controller.signal.aborted) setResult({forbidden: true});
+          return;
+        }
+        if (response.status === 404) {
+          if (!controller.signal.aborted) setResult({unsupported: true});
           return;
         }
         const settings = await readData<Settings>(response, 'Could not load settings');
@@ -131,7 +135,11 @@ export async function waitForRestart(): Promise<boolean> {
   return false;
 }
 
-async function applySavedSettings({restarting}: SaveResult) {
+async function applySavedSettings({restarting, unchanged}: SaveResult) {
+  if (unchanged) {
+    toast('Nothing changed');
+    return;
+  }
   if (!restarting) {
     toast.success('Saved. Restart Homebase to apply.');
     return;
@@ -296,6 +304,11 @@ function PlugForm({energy, token, onSave, onClose, busy, setBusy}: {
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!token || busy) return;
+    if ((host || email) && !password && !storedPassword) {
+      setError('Enter the Tapo password for this plug.');
+      passwordInput.current?.focus();
+      return;
+    }
     const pricePerKwh = price ? Number(price) : null;
     if (preset === 'flat' && !(pricePerKwh != null && pricePerKwh > 0 && pricePerKwh < 1e7)) {
       setError('Enter a price greater than 0 and below 10,000,000.');
@@ -375,7 +388,7 @@ function PlugForm({energy, token, onSave, onClose, busy, setBusy}: {
 }
 
 export function SettingsPanel({token}: {token?: string}) {
-  const {settings, forbidden, error, reload, setSettings} = useSettings();
+  const {settings, forbidden, error, reload, setSettings, unsupported} = useSettings();
   const [name, setName] = useState<string | null>(null);
   const [plugOpen, setPlugOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -406,6 +419,7 @@ export function SettingsPanel({token}: {token?: string}) {
     }
   }
 
+  if (unsupported) return null;
   if (forbidden) return <Panel title="Settings"><p className="feature-foot">{OWNER_ONLY_SETTINGS}</p></Panel>;
   if (!settings) return <Panel title="Settings">
     <div className="feature-foot" aria-live="polite">

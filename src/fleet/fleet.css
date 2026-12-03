@@ -153,6 +153,8 @@ p { margin: 0; }
   text-transform: uppercase;
   color: var(--lime-dim);
   vertical-align: 1px;
+  display: inline-block;
+  white-space: nowrap;
 }
 .card-state {
   display: inline-flex;

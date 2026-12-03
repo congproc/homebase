@@ -84,6 +84,7 @@ export function createV1Router({identity, agentVersion, platform, features, capa
           }
         }
         if (suffix === 'settings') {
+          if (!settings) return fail(404, 'not_found', 'Settings are not available on this host');
           try {
             return ok(post ? await settings.post(payload, actor) : await settings.get());
           } catch (error) {

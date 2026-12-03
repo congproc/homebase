@@ -55,8 +55,12 @@ Body is one of:
 ### Save response
 
 ```jsonc
-{"saved": true, "restarting": true | false, "settings": { /* GET shape */ }}
+{"saved": true, "restarting": true | false, "unchanged": true /* only when nothing changed */, "settings": { /* GET shape */ }}
 ```
+
+- A save that changes nothing is not written and never restarts (`unchanged: true`).
+- A stored Tapo password is reused only when `plug.host` and `plug.email` both match the stored plug;
+  changing either requires the password again.
 
 - The change is written atomically to `config.json` (mode `0600`), preserving every
   key the API does not manage. All writers of `config.json` (fleet origins included)

@@ -361,3 +361,8 @@ test('settings dispatches for owners only and uses the standard POST checks and 
     assert.equal(corsHeaders({method, pathname, origin, allowedOrigins: [origin]}), null);
   }
 });
+
+test('settings answers 404 on hosts without a settings handler (TrueNAS bridge)', async () => {
+  const router = makeRouter({authorize});
+  assertError(await router.handle(request('/api/v1/settings', {actor: {role: 'owner'}})), 404, 'not_found', 'Settings are not available on this host');
+});

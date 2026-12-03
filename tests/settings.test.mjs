@@ -213,3 +213,25 @@ test('concurrent fleet origin and settings writes preserve both changes', async 
   ]);
   assert.deepEqual(await read(), {port: 9876, access: {allowedOrigins: [origin]}, displayName: 'Server'});
 });
+
+test('a stored password is reused only for the same plug host and email', async t => {
+  const {settings, read} = await fixture(t, {energy: {tapo: {...plug, password}}});
+  const save = plugValue => settings.post({action: 'save', section: 'energy', plug: plugValue, tariff: {preset: 'none'}, householdKwh: 0});
+  await assert.rejects(save({...plug, host: '192.0.2.99'}), /Tapo password/);
+  await assert.rejects(save({...plug, email: 'other@example.test', password: ''}), /Tapo password/);
+  assert.deepEqual((await read()).energy.tapo, {...plug, password});
+  await save({...plug, host: '192.0.2.99', password: 'new-password'});
+  assert.deepEqual((await read()).energy.tapo, {...plug, host: '192.0.2.99', password: 'new-password'});
+});
+
+test('a save that changes nothing is not written and never restarts', async t => {
+  const exits = [];
+  const {settings, configPath} = await fixture(t, {displayName: 'Kitchen'}, {env: {INVOCATION_ID: 'x'}, exit: code => exits.push(code)});
+  const before = (await stat(configPath)).mtimeMs;
+  const result = await settings.post({action: 'save', section: 'general', displayName: 'Kitchen'});
+  assert.equal(result.restarting, false);
+  assert.equal(result.unchanged, true);
+  assert.equal((await stat(configPath)).mtimeMs, before);
+  await new Promise(resolve => setTimeout(resolve, 700));
+  assert.deepEqual(exits, []);
+});
