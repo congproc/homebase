@@ -49,3 +49,13 @@ release/
 __pycache__/
 *.pyc
 .backups/
+
+# Apple local build artifacts
+apple/.build/
+apple/.swiftpm/
+apple/Homebase.xcodeproj/
+apple/AppEntry/Info.plist
+
+# TrueNAS local runtime secrets
+truenas/secrets/
+truenas/.env

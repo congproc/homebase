@@ -1,0 +1,65 @@
+# NAS-local Homebase bridge for TrueNAS SCALE (Docker Compose / TrueNAS Custom App).
+# Independently reachable over Tailscale Serve HTTPS even when Ubuntu is offline.
+#
+# Required files before starting:
+#   ./secrets/truenas_api_key  (chmod 0600, contains only the TrueNAS API key)
+#   ./secrets/truenas_ca.crt   (optional: TrueNAS CA certificate for local HTTPS verification)
+#   ./serve-config.json        (included in this directory)
+
+services:
+  tailscale:
+    image: tailscale/tailscale:stable
+    container_name: homebase-truenas-tailscale
+    hostname: homebase-truenas
+    restart: unless-stopped
+    environment:
+      # Generate a reusable or one-off auth key in Tailscale Admin (tagged or user-owned).
+      - TS_AUTHKEY=${TS_AUTHKEY}
+      - TS_STATE_DIR=/var/lib/tailscale
+      - TS_USERSPACE=true
+      - TS_SERVE_CONFIG=/config/serve-config.json
+    volumes:
+      - tailscale_state:/var/lib/tailscale
+      - serve_socket:/run/homebase
+      - ./serve-config.json:/config/serve-config.json:ro
+
+  homebase-truenas:
+    build:
+      context: ..
+      dockerfile: truenas/Dockerfile
+    container_name: homebase-truenas
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      - HOMEBASE_DISPLAY_NAME=${HOMEBASE_DISPLAY_NAME:-truenas-scale}
+      - HOMEBASE_TAILSCALE_ORIGIN=${HOMEBASE_TAILSCALE_ORIGIN}
+      - HOMEBASE_TAILSCALE_LOGIN=${HOMEBASE_TAILSCALE_LOGIN}
+      - HOMEBASE_ALLOWED_ORIGINS=${HOMEBASE_ALLOWED_ORIGINS:-}
+      - HOMEBASE_SERVE_SOCKET=/run/homebase/serve.sock
+      # Point to your TrueNAS SCALE HTTPS endpoint on the NAS (e.g. https://192.168.1.50 or https://truenas.local).
+      - TRUENAS_URL=${TRUENAS_URL}
+      - TRUENAS_API_KEY_FILE=/run/secrets/truenas_api_key
+      # Pin the TrueNAS CA certificate so both WebSocket (/api/current) and REST (/api/v2.0) verify TLS strictly.
+      - TRUENAS_CA_FILE=${TRUENAS_CA_FILE:-}
+      - NODE_EXTRA_CA_CERTS=${TRUENAS_CA_FILE:-}
+      # auto tries JSON-RPC 2.0 WebSocket (/api/current) first, then falls back to REST v2.0.
+      - TRUENAS_TRANSPORT=${TRUENAS_TRANSPORT:-auto}
+      # Read-only by default. Set to true to allow operator-role service/app start & stop.
+      - TRUENAS_ALLOW_CONTROLS=${TRUENAS_ALLOW_CONTROLS:-false}
+    volumes:
+      - bridge_data:/data
+      - serve_socket:/run/homebase
+      - ./secrets/truenas_api_key:/run/secrets/truenas_api_key:ro
+      # Uncomment if using a local TrueNAS CA certificate:
+      # - ./secrets/truenas_ca.crt:/run/secrets/truenas_ca.crt:ro
+    depends_on:
+      - tailscale
+
+volumes:
+  tailscale_state:
+  bridge_data:
+  serve_socket:

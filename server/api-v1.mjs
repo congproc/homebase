@@ -30,11 +30,13 @@ export function apiCapabilities(features) {
   ];
 }
 
-export function createV1Router({identity, agentVersion, platform, features, legacyGet, statusObject, summary, discovery, fleetOrigins, setup, legacyPost, checkToken, authorize, now = Date.now}) {
+export function createV1Router({identity, agentVersion, platform, features, capabilities, legacyGet, statusObject, summary, discovery, fleetOrigins, setup, legacyPost, checkToken, authorize, now = Date.now}) {
   const hostId = identity?.hostId ?? null;
   const context = {hostId, agentVersion, now};
   const ok = data => ({status: 200, body: envelope(context, data)});
   const fail = (status, code, message) => ({status, body: errorEnvelope(context, code, message)});
+  const resolvePlatform = () => (typeof platform === 'function' ? platform() : platform);
+  const resolveCapabilities = resolvedFeatures => (typeof capabilities === 'function' ? capabilities(resolvedFeatures) : apiCapabilities(resolvedFeatures));
 
   return {
     async handle({method, pathname, url, headers, readBody, actor}) {
@@ -59,9 +61,10 @@ export function createV1Router({identity, agentVersion, platform, features, lega
         if (!access.allowed) return fail(403, 'forbidden', access.error);
 
         if (suffix === 'identity') {
+          const resolved = features();
           return {status: 200, body: {
-            hostId, displayName: identity.displayName, agentVersion, protocol: PROTOCOL, platform,
-            capabilities: apiCapabilities(features()), warnings: identity.warnings, time: now(),
+            hostId, displayName: identity.displayName, agentVersion, protocol: PROTOCOL, platform: resolvePlatform(),
+            capabilities: resolveCapabilities(resolved), warnings: identity.warnings, time: now(),
           }};
         }
         if (suffix === 'summary') return ok(await summary());
@@ -82,7 +85,7 @@ export function createV1Router({identity, agentVersion, platform, features, lega
         }
         if (suffix === 'capabilities') {
           const resolved = features();
-          return ok({features: resolved, api: apiCapabilities(resolved)});
+          return ok({features: resolved, api: resolveCapabilities(resolved)});
         }
 
         let data;

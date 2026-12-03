@@ -4,9 +4,17 @@ import {isRole} from './authz.mjs';
 import {config} from './config.mjs';
 import {crossOriginAllowed} from './cors.mjs';
 
-const localHosts = new Set([...new Set([config.port, 5173])].flatMap(p => [`localhost:${p}`, `127.0.0.1:${p}`]));
-const localOrigins = new Set([...localHosts].map(h => 'http://' + h));
+const defaultLocalHosts = new Set([...new Set([config.port, 5173])].flatMap(p => [`localhost:${p}`, `127.0.0.1:${p}`]));
+const defaultLocalOrigins = new Set([...defaultLocalHosts].map(h => 'http://' + h));
 const SELF_UID = typeof process.getuid === 'function' ? process.getuid() : -1;
+
+function allowedLocal(port) {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    return {hosts: defaultLocalHosts, origins: defaultLocalOrigins};
+  }
+  const hosts = new Set([...new Set([port, 5173])].flatMap(p => [`localhost:${p}`, `127.0.0.1:${p}`]));
+  return {hosts, origins: new Set([...hosts].map(h => 'http://' + h))};
+}
 
 export async function peerUid(socket) {
   if (!socket?.remotePort || !socket.localPort) return null;
@@ -45,12 +53,13 @@ function granted(actor, role) {
 }
 
 export function requestAccess(headers, {
-  transport = 'tcp', uid, selfUid = SELF_UID, remoteOrigin = config.tailscale.origin, owner = config.tailscale.login,
+  transport = 'tcp', uid, selfUid = SELF_UID, port, remoteOrigin = config.tailscale.origin, owner = config.tailscale.login,
   roles = config.access.roles, socketPath = config.tailscale.socket, pathname, method, allowedOrigins = config.access.allowedOrigins,
 } = {}) {
   const host = headers.host || '', origin = headers.origin;
   const remoteHost = parseRemoteHost(remoteOrigin);
   if (transport === 'tcp') {
+    const {hosts: localHosts, origins: localOrigins} = allowedLocal(port);
     if (host === remoteHost) {
       const port = new URL(remoteOrigin).port || '443';
       return {allowed: false, error: `Remote access now uses a private socket. On the server run once: sudo tailscale serve --bg --https=${port} unix:${socketPath}`};

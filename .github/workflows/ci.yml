@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Test, lint, build & package
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Setup Python 3
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dev dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Build frontend & service worker
+        run: npm run build
+
+      - name: Run Node & Python test suites
+        run: npm test
+
+      - name: Package release tarball & verify contents
+        run: |
+          npm run package
+          npm run verify:release
+
+      - name: Verify TrueNAS bridge container image builds
+        run: docker build -f truenas/Dockerfile -t homebase-truenas:ci .
+
+  apple:
+    name: Build & test Apple Swift package
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: apple
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build HomebaseCore & HomebaseApp
+        run: swift build
+
+      - name: Run HomebaseCoreTests
+        run: swift test

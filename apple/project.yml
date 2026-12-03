@@ -1,0 +1,55 @@
+# XcodeGen specification to generate a multiplatform iOS / iPadOS / macOS Xcode project.
+# Usage (on macOS):
+#   brew install xcodegen
+#   cd apple && xcodegen generate
+#   open Homebase.xcodeproj
+name: Homebase
+options:
+  bundleIdPrefix: com.example.homebase
+  deploymentTarget:
+    iOS: "17.0"
+    macOS: "14.0"
+  xcodeVersion: "16.0"
+
+packages:
+  HomebaseApple:
+    path: .
+
+targets:
+  Homebase:
+    type: application
+    supportedDestinations: [iOS, macOS]
+    sources:
+      - path: AppEntry
+    dependencies:
+      - package: HomebaseApple
+        product: HomebaseCore
+      - package: HomebaseApple
+        product: HomebaseApp
+    settings:
+      base:
+        PRODUCT_NAME: Homebase
+        MARKETING_VERSION: "2.8.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.10"
+        INFOPLIST_KEY_CFBundleDisplayName: Homebase
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: true
+        INFOPLIST_KEY_UILaunchScreen_Generation: true
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
+        ENABLE_HARDENED_RUNTIME: true
+        CODE_SIGN_STYLE: Automatic
+    info:
+      path: AppEntry/Info.plist
+      properties:
+        CFBundleDisplayName: Homebase
+        CFBundleURLTypes:
+          - CFBundleURLName: homebase.pairing
+            CFBundleURLSchemes:
+              - homebase
+    entitlements:
+      path: Homebase.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)

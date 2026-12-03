@@ -176,6 +176,10 @@ Each browser origin stores its own registry and last-known readings (`homebase.f
 
 Both `/` and `/fleet` register a versioned service worker (`/sw.js`) that precaches the app shell and lazy route chunks for offline cold launch while never caching `/api/*` responses. Sanitized snapshots and tiered metric rollups (1-min/24h, 15-min/7d, hourly/30d, daily/90d) are stored in IndexedDB under a configurable **≤ 25 MB** budget (including app assets) with oldest-first pruning, zero credentials/tokens/logs cached, automatic purge on `403` access revocation, and read-only offline mode (all controls disabled while offline). Manage cache size, retention, and clearing under **Host → Offline cache & PWA** or **Fleet → Backup → Cache**.
 
+### TrueNAS SCALE bridge
+
+TrueNAS SCALE hosts can join your Fleet independently without installing the Linux agent on TrueNAS OS or routing through Ubuntu. Deploy the zero-dependency NAS-local bridge container with its Tailscale Serve sidecar ([truenas/docker-compose.yml](truenas/docker-compose.yml)) — it speaks both TrueNAS JSON-RPC 2.0 WebSocket (`/api/current`) and REST v2.0 (`/api/v2.0`), keeps API keys on the NAS with strict TLS verification, and serves `/api/v1/*`, `/fleet`, and the dashboard directly. See [docs/TRUENAS-BRIDGE.md](docs/TRUENAS-BRIDGE.md) for setup and pairing instructions.
+
 Open the fleet page from one preferred machine. Each other machine needs that page's exact HTTPS origin, including its port, in `access.allowedOrigins`. The machine serving the page reads its own data directly.
 
 Rollout
@@ -220,11 +224,14 @@ Eight pages, grouped in the sidebar: **Monitor** — Overview, Resources, Storag
 ```sh
 npm ci
 npm run dev          # Vite on http://127.0.0.1:5173 + the agent on 8787
-npm test             # node + python test suites
+npm test             # node + python test suites (including E2E validation)
 npm run typecheck && npm run lint
 npm run build        # dist/
 npm run package      # release/homebase-<version>.tar.gz + .sha256
+npm run verify:release
 ```
+
+Further documentation: [Threat model](docs/THREAT-MODEL.md) · [OpenAPI 3.1 contract](docs/api/README.md) · [TrueNAS SCALE bridge](docs/TRUENAS-BRIDGE.md) · [Migration & rollback](docs/MIGRATION-AND-ROLLBACK.md) · [Private signing & device testing](docs/APPLE-SIGNING-AND-DEVICE-TESTING.md).
 
 Layout: `server/` (dependency-free Node agent), `app/` + `src/` + `components/ui/` (React 19 + Vite + Tailwind 4 frontend), `system/` (root integration), `brand/` (logo masters and icon exports), `tests/`.
 

@@ -1,0 +1,22 @@
+{
+  "port": 8788,
+  "displayName": "truenas-scale",
+  "tailscale": {
+    "origin": "https://homebase-truenas.tail12345.ts.net:8443",
+    "login": "you@example.com",
+    "socket": "/run/homebase/serve.sock"
+  },
+  "access": {
+    "roles": {},
+    "allowedOrigins": [
+      "https://cong-home.tail12345.ts.net:8443"
+    ]
+  },
+  "truenas": {
+    "url": "https://192.168.1.50",
+    "apiKeyFile": "/run/secrets/truenas_api_key",
+    "caFile": "/run/secrets/truenas_ca.crt",
+    "transport": "auto",
+    "allowControls": false
+  }
+}
