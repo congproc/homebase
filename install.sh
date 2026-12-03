@@ -1,23 +1,37 @@
 #!/usr/bin/env bash
 # Install Homebase as a systemd user service on Linux (Node.js 22.13+).
-# Options: --in-place | --prefix DIR | --port N | --no-start | --linger | --tailscale | --with-power
+# Options: --in-place | --prefix DIR | --port N | --no-start | --linger | --tailscale | --fleet ORIGIN | --local-only | --with-power
 set -euo pipefail
 
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PREFIX="${HOMEBASE_PREFIX:-$HOME/.local/share/homebase}"
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/homebase"
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-IN_PLACE=0 START=1 LINGER=0 TAILSCALE=0 POWER=0 PORT=""
+IN_PLACE=0 START=1 LINGER=0 TAILSCALE=0 LOCAL_ONLY=0 POWER=0 PORT=""
+FLEET_ORIGINS=()
 die() { echo "error: $*" >&2; exit 1; }
 say() { printf '\033[1;32m›\033[0m %s\n' "$*"; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --prefix) PREFIX="$2"; shift ;; --in-place) IN_PLACE=1 ;; --port) PORT="$2"; shift ;;
-    --no-start) START=0 ;; --linger) LINGER=1 ;; --tailscale) TAILSCALE=1 ;; --with-power) POWER=1 ;;
-    -h|--help) sed -n '2,3p' "$0"; exit 0 ;; *) die "unknown option $1 (see --help)" ;;
+    --prefix) [ $# -ge 2 ] || die "--prefix needs a directory"; PREFIX="$2"; shift ;;
+    --in-place) IN_PLACE=1 ;;
+    --port) [ $# -ge 2 ] || die "--port needs a port number"; PORT="$2"; shift ;;
+    --no-start) START=0 ;;
+    --linger) LINGER=1 ;;
+    --tailscale) TAILSCALE=1 ;;
+    --fleet|--allow-origin)
+      [ $# -ge 2 ] || die "$1 needs a Fleet origin or machine name (e.g. cong-home or https://cong-home.tail1234.ts.net:8443)"
+      FLEET_ORIGINS+=("$2"); TAILSCALE=1; shift ;;
+    --local-only) LOCAL_ONLY=1 ;;
+    --with-power) POWER=1 ;;
+    -h|--help) sed -n '2,3p' "$0"; exit 0 ;;
+    *) die "unknown option $1 (see --help)" ;;
   esac; shift
 done
+if [ "$LOCAL_ONLY" -eq 1 ] && [ "$TAILSCALE" -eq 1 ]; then
+  die "--local-only cannot be combined with --tailscale or --fleet."
+fi
 
 [ "$(uname -s)" = Linux ] || die "Homebase needs Linux (it reads /proc and uses systemd)."
 [ "$(id -u)" -ne 0 ] || die "run as your normal user, not root; the root parts are installed separately with --with-power."
@@ -226,7 +240,64 @@ read_serve_target() {
   ' "unix:$SOCK" "$LEGACY_TARGET" "$ORIGIN_PORT"
 }
 
-TS_HOST="" SERVE_REPOINTED=0 SERVE_DEFERRED=0
+resolve_fleet_origin() {
+  "$NODE" -e '
+    const [raw, tsHost, servePort] = process.argv.slice(1);
+    const input = String(raw || "").trim();
+    const labelRe = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+    const exactHttps = value => {
+      if (!value || value.includes("*") || /\s/.test(value)) return null;
+      let url;
+      try { url = new URL(value); } catch { return null; }
+      if (url.protocol !== "https:" || url.origin !== value || url.username || url.password) return null;
+      return url.origin;
+    };
+    const direct = exactHttps(input);
+    if (direct) { console.log(direct); process.exit(0); }
+    const m = /^([a-z0-9-]+)(?::([0-9]+))?$/i.exec(input);
+    if (m && tsHost) {
+      const host = m[1].toLowerCase();
+      const labels = tsHost.toLowerCase().replace(/\.$/, "").split(".");
+      if (labelRe.test(host) && labels.length >= 3 && labels.at(-2) === "ts" && labels.at(-1) === "net") {
+        const port = m[2] ? Number(m[2]) : Number(servePort) || 8443;
+        if (port >= 1 && port <= 65535) {
+          const tailnet = labels.slice(1).join(".");
+          const origin = port === 443 ? `https://${host}.${tailnet}` : `https://${host}.${tailnet}:${port}`;
+          if (exactHttps(origin)) { console.log(origin); process.exit(0); }
+        }
+      }
+    }
+    process.exit(1);
+  ' "$1" "$2" "$3"
+}
+
+read_tty_line() {
+  local prompt="$1" reply=""
+  if [ "${HOMEBASE_INSTALL_INTERACTIVE:-}" = 1 ]; then
+    printf '%s' "$prompt" >&2
+    IFS= read -r reply || true
+  else
+    printf '%s' "$prompt" >/dev/tty 2>/dev/null || printf '%s' "$prompt" >&2
+    IFS= read -r reply </dev/tty || true
+  fi
+  printf '%s' "$reply"
+}
+
+TS_HOST="" TS_LOGIN="" SERVE_REPOINTED=0 SERVE_DEFERRED=0
+RESOLVED_FLEET_ORIGINS=()
+if [ "$TAILSCALE" -eq 0 ] && [ "$LOCAL_ONLY" -eq 0 ] && [ "$REMOTE" -eq 0 ] && has_controlling_terminal && command -v tailscale >/dev/null; then
+  if read -r DETECTED_HOST DETECTED_LOGIN < <(tailscale status --json 2>/dev/null | "$NODE" -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s),u=j.User?.[j.Self?.UserID];const h=(j.Self?.DNSName||"").replace(/\.$/,""),l=u?.LoginName||"";if(h&&l)console.log(h,l);}catch{}})') && [ -n "${DETECTED_HOST:-}" ] && [ -n "${DETECTED_LOGIN:-}" ]; then
+    ANSWER="$(read_tty_line "Tailscale detected ($DETECTED_HOST). Enable private tailnet HTTPS access? [Y/n] ")"
+    if [[ ! "$ANSWER" =~ ^[Nn] ]]; then
+      TAILSCALE=1
+      FLEET_ANSWER="$(read_tty_line "Allow a Fleet hub to see this machine? (e.g. cong-home, or Enter to skip): ")"
+      if [ -n "$FLEET_ANSWER" ]; then
+        FLEET_ORIGINS+=("$FLEET_ANSWER")
+      fi
+    fi
+  fi
+fi
+
 if [ "$REMOTE" -eq 1 ] || [ "$TAILSCALE" -eq 1 ]; then
   if ! command -v tailscale >/dev/null; then
     [ "$TAILSCALE" -eq 0 ] || die "--tailscale: tailscale is not installed."
@@ -248,6 +319,13 @@ if [ "$REMOTE" -eq 1 ] || [ "$TAILSCALE" -eq 1 ]; then
       [ -n "$TS_LOGIN" ] || die "--tailscale: this device has no user login (tagged devices are not supported)."
       REMOTE=1
       EXPECT_SOCKET=1
+    fi
+    if [ "${#FLEET_ORIGINS[@]}" -gt 0 ]; then
+      for RAW_FLEET in "${FLEET_ORIGINS[@]}"; do
+        RESOLVED="$(resolve_fleet_origin "$RAW_FLEET" "$TS_HOST" "$SERVE_PORT")" \
+          || die "--fleet: invalid origin '$RAW_FLEET' (expected a machine name like cong-home or exact https://host[:port])."
+        RESOLVED_FLEET_ORIGINS+=("$RESOLVED")
+      done
     fi
     if [ "$SERVE_TARGET" = legacy ] || { [ "$TAILSCALE" -eq 1 ] && [ "$SERVE_TARGET" = other ]; }; then
       printf -v SERVE_COMMAND 'sudo tailscale serve --bg --https=%s %q' "$SERVE_PORT" "unix:$SOCK"
@@ -310,6 +388,21 @@ if [ -n "$TS_HOST" ]; then
 fi
 if [ "$REMOTE" -eq 1 ] && [ "$UNIT_SOCKET" -eq 0 ] && [ -z "$CONFIG_SOCK" ]; then
   config_set tailscale.socket "$("$NODE" -p 'JSON.stringify(process.argv[1])' "$SOCK")"
+fi
+if [ "${#RESOLVED_FLEET_ORIGINS[@]}" -gt 0 ]; then
+  "$NODE" -e '
+    const fs = require("node:fs");
+    const [file, ...add] = process.argv.slice(1);
+    const cfg = JSON.parse(fs.readFileSync(file, "utf8"));
+    cfg.access = cfg.access && typeof cfg.access === "object" && !Array.isArray(cfg.access) ? cfg.access : {};
+    const cur = Array.isArray(cfg.access.allowedOrigins) ? cfg.access.allowedOrigins : [];
+    for (const origin of add) if (!cur.includes(origin)) cur.push(origin);
+    cfg.access.allowedOrigins = cur;
+    fs.writeFileSync(file, JSON.stringify(cfg, null, 2) + "\n", {mode: 0o600});
+  ' "$CONFIG" "${RESOLVED_FLEET_ORIGINS[@]}"
+  for ALLOWED_FLEET in "${RESOLVED_FLEET_ORIGINS[@]}"; do
+    say "Fleet access allowed for: $ALLOWED_FLEET"
+  done
 fi
 
 say "Writing user service $UNIT_DIR/homebase.service"
@@ -377,9 +470,14 @@ if [ "$(loginctl show-user "$USER" -p Linger --value 2>/dev/null || echo no)" !=
 fi
 
 POWER_CMD="sudo python3 $APP/system/install-power.py --user $USER"
-if [ "$POWER" -eq 1 ]; then say "Installing the root integration (sleep scheduling, system services)"; $POWER_CMD
+if [ "$POWER" -eq 1 ]; then
+  say "Installing the root integration (sleep scheduling, system services)"
+  sudo_with_terminal python3 "$APP/system/install-power.py" --user "$USER"
 else printf '  Optional: sleep scheduling and system-service control need a one-time root setup:\n    %s\n' "$POWER_CMD"; fi
 echo "  Settings: $CONFIG   Logs: journalctl --user -u homebase"
+if [ "${#RESOLVED_FLEET_ORIGINS[@]}" -gt 0 ] && [ "$SERVE_DEFERRED" -eq 0 ]; then
+  say "Ready in Fleet: open ${RESOLVED_FLEET_ORIGINS[0]}/fleet and tap Find on tailnet (or Add machine)."
+fi
 if [ "$SERVE_DEFERRED" -eq 1 ]; then
   serve_recovery_block "$SERVE_COMMAND" 'Homebase is installed. Run this command once to enable tailnet access.'
 fi

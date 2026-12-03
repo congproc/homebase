@@ -40,9 +40,10 @@ export function AddMachineForm({
   const [verified, setVerified] = useState<VerifiedState | null>(null);
   const [failure, setFailure] = useState<(Failure & {address: string}) | null>(null);
   const [error, setError] = useState('');
-  const [copied, setCopied] = useState<'cmd' | 'json' | false>(false);
+  const [copied, setCopied] = useState<'cmd' | 'install' | 'json' | false>(false);
   const abortRef = useRef<AbortController | null>(null);
   const cliCommand = `homebase allow ${location.origin}`;
+  const installCommand = `curl -fsSL https://raw.githubusercontent.com/congproc/homebase/main/get.sh | bash -s -- --fleet ${location.origin}`;
   const snippet = `"access": {"allowedOrigins": ["${location.origin}"]}`;
 
   useEffect(() => {
@@ -170,7 +171,7 @@ export function AddMachineForm({
     await verifyAddress(trimmed, expectedPairing);
   }
 
-  function copy(kind: 'cmd' | 'json', text: string) {
+  function copy(kind: 'cmd' | 'install' | 'json', text: string) {
     void navigator.clipboard?.writeText(text).then(() => setCopied(kind), () => {});
   }
 
@@ -209,7 +210,13 @@ export function AddMachineForm({
             Allow on {failure.address.split('.')[0]} →
           </a>
         </div>
-        <p className="field-help">Or run on that machine via SSH:</p>
+        <p className="field-help">Or install / upgrade &amp; allow in one command on that machine:</p>
+        <div className="origin-entry">
+          <code>{installCommand}</code>
+          {typeof navigator.clipboard?.writeText === 'function' &&
+            <button type="button" className="text-button" onClick={() => copy('install', installCommand)}>{copied === 'install' ? 'Copied' : 'Copy'}</button>}
+        </div>
+        <p className="field-help">Already on 2.3+? Run via SSH:</p>
         <div className="origin-entry">
           <code>{cliCommand}</code>
           {typeof navigator.clipboard?.writeText === 'function' &&

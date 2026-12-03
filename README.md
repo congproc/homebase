@@ -176,9 +176,12 @@ Open the fleet page from one preferred machine. Each other machine needs that pa
 
 Rollout
 
-1. Upgrade each machine to Homebase 2.1.0 or later.
-2. On each machine you want to see, add the fleet page's origin, such as `https://machine-a.<tailnet>.ts.net:8443`, to `access.allowedOrigins`. Restart Homebase on that machine.
-3. Open `https://machine-a.<tailnet>.ts.net:8443/fleet` and add the other machines, such as `machine-b.<tailnet>.ts.net:8443`.
+1. On each machine you want to add to your Fleet page, run one command in its terminal (installs or upgrades Homebase, configures Tailscale Serve over the private socket, and allows your Fleet hub automatically — no second command or JSON editing):
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/congproc/homebase/main/get.sh | bash -s -- --fleet https://machine-a.<tailnet>.ts.net:8443
+   ```
+   (Short names like `--fleet machine-a` also work, and running the installer interactively on a fresh Tailscale machine guides you through tailnet and Fleet access in the same terminal.)
+2. Open `https://machine-a.<tailnet>.ts.net:8443/fleet` and tap **Find on tailnet** (or **Add machine** with a short name like `machine-b`).
 
 ## Features
 

@@ -28,7 +28,8 @@ export function SharePanel({onClose}: {onClose: () => void}) {
   const [loading, setLoading] = useState(true);
   const [busyOrigin, setBusyOrigin] = useState<string | null>(null);
   const [error, setError] = useState('');
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<'pair' | 'install' | false>(false);
+  const installCommand = `curl -fsSL https://raw.githubusercontent.com/congproc/homebase/main/get.sh | bash -s -- --fleet ${location.origin}`;
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -69,9 +70,8 @@ export function SharePanel({onClose}: {onClose: () => void}) {
     else setError(res.error);
   }
 
-  function copyLink() {
-    if (!data?.pairingUrl) return;
-    void navigator.clipboard?.writeText(data.pairingUrl).then(() => setCopied(true), () => {});
+  function copyText(kind: 'pair' | 'install', text: string) {
+    void navigator.clipboard?.writeText(text).then(() => setCopied(kind), () => {});
   }
 
   return <section className="panel-card" aria-label="Pair this machine and manage allowed fleet origins">
@@ -92,12 +92,25 @@ export function SharePanel({onClose}: {onClose: () => void}) {
         <div className="qr-meta">
           <p>Scan with your phone camera, or copy the secret-free pairing link into another Fleet page.</p>
           {typeof navigator.clipboard?.writeText === 'function' && (
-            <button type="button" className="button" onClick={copyLink}>
-              {copied ? 'Copied pairing link' : 'Copy pairing link'}
+            <button type="button" className="button" onClick={() => data.pairingUrl && copyText('pair', data.pairingUrl)}>
+              {copied === 'pair' ? 'Copied pairing link' : 'Copy pairing link'}
             </button>
           )}
         </div>
       </div>}
+
+      <div className="origins-section">
+        <h3>Install &amp; connect another Linux machine</h3>
+        <p className="field-help">Run this once on another Linux machine to install Homebase, enable Tailscale Serve, and allow this Fleet page automatically:</p>
+        <div className="origin-entry">
+          <code>{installCommand}</code>
+          {typeof navigator.clipboard?.writeText === 'function' && (
+            <button type="button" className="text-button" onClick={() => copyText('install', installCommand)}>
+              {copied === 'install' ? 'Copied' : 'Copy'}
+            </button>
+          )}
+        </div>
+      </div>
 
       <div className="origins-section">
         <h3>Allowed fleet origins</h3>

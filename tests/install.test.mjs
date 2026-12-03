@@ -572,3 +572,48 @@ for (const [label, tailscale, roles, unitEnv, waits] of [
     assert.equal(result.output.includes(`warning: Homebase started, but the private Serve socket ${socket} did not appear.`), waits, result.output);
   });
 }
+
+installerTest('--fleet enables Tailscale Serve and merges exact and short-name origins into access.allowedOrigins', async ({install, config, prefix, readConfig, socket}) => {
+  writeFileSync(config, JSON.stringify({access: {allowedOrigins: ['https://existing.test.ts.net:8443']}}));
+  const result = await install(
+    {STUB_SERVE_STATUS: '{}'},
+    ['--prefix', prefix, '--no-start', '--fleet', 'hub', '--fleet', 'https://other.test.ts.net:9443'],
+  );
+  assert.equal(result.status, 0, result.output);
+  assert.deepEqual(readConfig().tailscale, {origin, login: 'cli@example.test', socket});
+  assert.deepEqual(readConfig().access.allowedOrigins, [
+    'https://existing.test.ts.net:8443',
+    'https://hub.test.ts.net:8443',
+    'https://other.test.ts.net:9443',
+  ]);
+  assert.deepEqual(migrationAttempts(result.calls).map(({args}) => args), [['serve', '--bg', '--https=8443', 'unix:' + socket]]);
+  assert.match(result.output, /Fleet access allowed for: https:\/\/hub\.test\.ts\.net:8443/);
+});
+
+installerTest('--fleet rejects invalid origins before touching Serve or installing files', async ({install, prefix, unit}) => {
+  const result = await install(
+    {STUB_SERVE_STATUS: '{}'},
+    ['--prefix', prefix, '--no-start', '--fleet', 'http://insecure.ts.net'],
+  );
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /error: --fleet: invalid origin/);
+  assert.deepEqual(migrationAttempts(result.calls), []);
+  assert.deepEqual(readdirSync(prefix), []);
+  assert.equal(existsSync(unit), false);
+});
+
+installerTest('--local-only refuses combination with --fleet or --tailscale', async ({exec, prefix}) => {
+  const result = await exec('bash', ['install.sh', '--prefix', prefix, '--no-start', '--local-only', '--fleet', 'hub']);
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /--local-only cannot be combined/);
+});
+
+installerTest('interactive fresh install guides Tailscale and Fleet access in one terminal run', async ({exec, prefix, readConfig, socket}) => {
+  const result = await exec('bash', ['-c', 'printf "y\\nhub\\n" | bash install.sh --prefix "$1" --no-start', 'sh', prefix], {
+    HOMEBASE_INSTALL_INTERACTIVE: '1',
+    STUB_SERVE_STATUS: '{}',
+  });
+  assert.equal(result.status, 0, result.output);
+  assert.deepEqual(readConfig().tailscale, {origin, login: 'cli@example.test', socket});
+  assert.deepEqual(readConfig().access.allowedOrigins, ['https://hub.test.ts.net:8443']);
+});
