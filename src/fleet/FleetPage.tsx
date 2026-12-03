@@ -334,7 +334,8 @@ export function FleetPage() {
   const selfAddress = local ? null : normalizeAddress(location.host);
   const [initialHash] = useState(() => consumeInitialHash(local));
   const [selfHostId, setSelfHostId] = useState(loadSelfHostId);
-  const [selfDisplayName, setSelfDisplayName] = useState(() => location.hostname.split('.')[0] || 'homebase');
+  const [selfDisplayName, setSelfDisplayName] = useState<string | null>(null);
+  const [tailscaleOrigin, setTailscaleOrigin] = useState<string | null>(null);
   const [machines, setMachines] = useState(() => loadRegistry(storage));
   const [refresh, setRefresh] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
@@ -358,6 +359,27 @@ export function FleetPage() {
       window.removeEventListener('online', onOnline);
     };
   }, []);
+
+  useEffect(() => {
+    if (!local) return;
+    const controller = new AbortController();
+    (async () => {
+      try {
+        const response = await fetch('/api/v1/setup', {cache: 'no-store', signal: controller.signal});
+        if (!response.ok) return;
+        const body = await response.json() as {data?: {tailscale?: {origin?: unknown}}};
+        const raw = typeof body?.data?.tailscale?.origin === 'string'
+          ? body.data.tailscale.origin.trim().replace(/\/+$/, '')
+          : '';
+        if (!controller.signal.aborted && /^https:\/\/[^/\s]+$/.test(raw)) {
+          setTailscaleOrigin(raw);
+        }
+      } catch {
+        // Optional setup check; keep the fallback message.
+      }
+    })();
+    return () => controller.abort();
+  }, [local]);
   const cardsRef = useRef<HTMLDivElement>(null);
   const addButtonRef = useRef<HTMLButtonElement>(null);
   const focusTarget = useRef<FocusTarget | null>(null);
@@ -536,9 +558,17 @@ export function FleetPage() {
         }}>Cancel</button>
       </div>
     </section>}
-    {local && <p className="local-note">Open the fleet page through your tailnet address to see other machines.</p>}
+    {local && <div className="local-callout">
+      {tailscaleOrigin ? <>
+        <p>To see and add your other computers, open Fleet through your private Tailscale address.</p>
+        <a className="button primary" href={`${tailscaleOrigin}/fleet`}>Open Fleet on your private network →</a>
+      </> : <>
+        <p>To see your other computers, turn on phone access in Host → Quick setup.</p>
+        <a className="button" href="/#host">Open Host → Quick setup</a>
+      </>}
+    </div>}
     <div className="cards" ref={cardsRef}>
-      <FleetCard key={selfKey} machineKey={selfKey} address={null} hostId={selfHostId}
+      <FleetCard key={selfKey} machineKey={selfKey} address={null} hostId={selfHostId} label={selfDisplayName}
         refresh={refresh} onLevel={reportLevel} onPinSelf={pinSelf} onSelfDisplayName={setSelfDisplayName}
         onTrust={(hostId, displayName) => {
           if (selfHostId !== null) clearSnapshot(storage, selfHostId);
@@ -606,7 +636,7 @@ export function FleetPage() {
       machines={machines}
       selfAddress={selfAddress}
       selfHostId={selfHostId}
-      selfDisplayName={selfDisplayName}
+      selfDisplayName={selfDisplayName || location.hostname.split('.')[0] || 'homebase'}
       onImport={next => updateRegistry(next)}
       onClose={closePanel}
     />}

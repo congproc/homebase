@@ -62,12 +62,12 @@ export function DiscoveryPanel({
     const {enabled, available, tailnet: foundTailnet, candidates: found, error: discErr} = discovery.data;
     setTailnet(foundTailnet);
     if (!enabled) {
-      setError('Tailnet discovery is disabled in this host’s config.json (discovery.enabled: false).');
+      setError('Finding nearby computers is turned off on this machine. You can turn it on in Host → Settings.');
       setPhase('error');
       return;
     }
     if (!available) {
-      setError(discErr || 'Tailscale status is unavailable on this host.');
+      setError(discErr || 'Tailscale is not available on this machine.');
       setPhase('error');
       return;
     }
@@ -128,12 +128,12 @@ export function DiscoveryPanel({
       </div>
     </div>
 
-    {phase === 'loading' && <p className="panel-status">Loading tailnet peer list…</p>}
-    {phase === 'probing' && <p className="panel-status">Verifying {checkedCount} of {candidates.length} peers…</p>}
+    {phase === 'loading' && <p className="panel-status">Looking for your computers on Tailscale…</p>}
+    {phase === 'probing' && <p className="panel-status">Checking {checkedCount} of {candidates.length} computers…</p>}
     {phase === 'error' && <p className="form-error">{error}</p>}
 
     {phase !== 'error' && candidates.length === 0 && phase === 'done' && (
-      <p className="panel-status">No other eligible machines found on your tailnet.</p>
+      <p className="panel-status">No other computers found on Tailscale.</p>
     )}
 
     {verifiedItems.length > 0 && <ul className="discovery-list">
@@ -178,8 +178,8 @@ export function DiscoveryPanel({
             <strong>{item.candidate.name}</strong>
             <span className="discovery-sub">
               {item.state === 'not-authorized'
-                ? 'Running Homebase, but your login has no role in access.roles.'
-                : `Answered HTTP ${item.status} (needs Homebase 2.1+).`}
+                ? 'Running Homebase, but your Tailscale account doesn’t have permission on this computer.'
+                : 'Needs a newer Homebase (2.1 or later) to connect.'}
             </span>
           </div>
           <span className="discovery-tag warn">{item.state === 'not-authorized' ? 'No access' : 'Incompatible'}</span>
@@ -215,7 +215,7 @@ export function DiscoveryPanel({
     </div>}
 
     {phase === 'done' && offlineCount > 0 && <p className="field-help">
-      {offlineCount} offline {offlineCount === 1 ? 'peer' : 'peers'} skipped.
+      {offlineCount} offline {offlineCount === 1 ? 'computer' : 'computers'} skipped.
     </p>}
   </section>;
 }

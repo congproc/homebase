@@ -148,9 +148,20 @@ export default function UsageDetail({mount, path, parentSize, now, scannedAt, on
     {it.canDelete && <p className={`ud-perm ${it.canDelete.ok ? '' : 'no'}`}>{it.canDelete.ok ? 'You can delete this as the dashboard user.' : `You can’t delete this as the dashboard user: ${it.canDelete.reason}.`}</p>}
     {fresh && onClose && token && it.canDelete?.ok && !it.gone && it.kind !== 'mount' && cat?.verdict !== 'keep' && <button className="button small danger-outline ud-delete" onClick={() => setDeleting(true)}><Trash2 size={12} />Delete…</button>}
     {deleting && token && <DeleteDialog mount={mount} paths={[path]} token={token} user={user} now={now} onClose={() => setDeleting(false)} onDone={r => { setDeleting(false); announceDelete(r, it.name); onDeleted?.(r); }} />}
-    {open && (open.items.length > 0 || open.hidden > 0) && <div className="ud-section"><h5><Cpu size={12} />In use</h5>
-      {open.items.length ? <ul className="ud-procs">{open.items.map(p => <li key={p.pid}><span className="mono">{p.name}</span><span className="dim">PID {p.pid} · {[p.files && `${p.files} open file${p.files > 1 ? 's' : ''}${p.deleted ? ` (${p.deleted} already deleted)` : ''}`, p.cwd && 'working directory'].filter(Boolean).join(' · ')}</span></li>)}{open.more > 0 && <li className="dim">and {open.more} more</li>}</ul> : <p className="dim">None of your processes use it.</p>}
-      {open.hidden > 0 && <p className="dim ud-small">{open.hidden} processes of other users (root, services) can’t be checked without root.</p>}</div>}
+    {open && (open.items.length > 0 || open.hidden > 0) && (() => {
+      const total = open.items.length + open.more;
+      const names = [...new Set(open.items.map(p => p.name))];
+      const top = names.slice(0, 3);
+      return <div className="ud-section"><h5><Cpu size={12} />In use</h5>
+        {open.items.length ? <>
+          <p className="ud-small">Used by {total} {total === 1 ? 'program' : 'programs'} right now{top.length ? <> (<span className="mono">{top.join(', ')}</span>{names.length > 3 || open.more > 0 ? ', …' : ''})</> : null}.</p>
+          <details className="details-box compact">
+            <summary>Show programs and process IDs</summary>
+            <ul className="ud-procs">{open.items.map(p => <li key={p.pid}><span className="mono">{p.name}</span><span className="dim">PID {p.pid} · {[p.files && `${p.files} open file${p.files > 1 ? 's' : ''}${p.deleted ? ` (${p.deleted} already deleted)` : ''}`, p.cwd && 'working directory'].filter(Boolean).join(' · ')}</span></li>)}{open.more > 0 && <li className="dim">and {open.more} more</li>}</ul>
+          </details>
+        </> : <p className="dim">None of your processes use it.</p>}
+        {open.hidden > 0 && <p className="dim ud-small">{open.hidden} processes of other users (root, services) can’t be checked without root.</p>}</div>;
+    })()}
     {!!it.packages?.length && <div className="ud-section"><h5><Package size={12} />Installed by {it.packages.length === 1 ? 'package' : `${it.packages.length} packages`}</h5>
       <p className="mono ud-small">{it.packages.slice(0, 8).join(', ')}{it.packages.length > 8 ? ` and ${it.packages.length - 8} more` : ''}</p>
       <p className="dim ud-small">Remove it with <span className="mono">sudo apt remove</span>, not by deleting files.</p></div>}

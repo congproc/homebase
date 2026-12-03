@@ -222,6 +222,25 @@ p { margin: 0; }
 .advanced-box[open] summary { margin-bottom: .5rem; }
 .last-seen.old { color: var(--amber); }
 .local-note { margin-bottom: .85rem; }
+.local-callout {
+  display: grid;
+  gap: .65rem;
+  justify-items: start;
+  margin-bottom: .85rem;
+  padding: .85rem 1rem;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  color: var(--text-2);
+  line-height: 1.45;
+}
+.local-callout .button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  text-align: center;
+}
 .cards + .local-note { margin: 1rem 0 0; overflow-wrap: anywhere; }
 .identity-change, .card-actions { border-top: 1px solid var(--line-soft); }
 .identity-change {

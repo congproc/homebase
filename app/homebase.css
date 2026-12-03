@@ -530,7 +530,7 @@ h1{font-size:28px;font-weight:600;letter-spacing:-.8px;line-height:1.2;margin:0 
 .ci-bytes.growth-up{color:var(--amber)} .hidden-causes{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-2);line-height:1.5} .show-more{align-self:flex-start}
 @container usage (min-width:1300px){.usage-row{grid-template-columns:minmax(0,1fr) 120px 260px 120px 150px 32px}}
 .treemap,.usage-list{user-select:none;-webkit-user-select:none} .usage-listbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11.5px} .usage-listbar .dim{min-width:0}
-@media (pointer:coarse){.usage-keys{display:none}}
+@media (hover:none),(pointer:coarse){.usage-keys,.page-footer .hide-sm{display:none}}
 .row-check{flex:none;width:15px;height:15px;border-radius:4px;border:1.5px solid var(--line);display:grid;place-items:center;color:#14180d} .row-check.on{background:var(--lime);border-color:var(--lime)}
 .usage-list.checking .usage-row.pick{cursor:default} .usage-row.selected .name > .mono{color:var(--text)}
 .selection-bar{position:sticky;bottom:12px;z-index:5;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border:1px solid rgba(209,238,151,.3);border-radius:12px;background:rgba(26,28,31,.94);backdrop-filter:blur(10px);box-shadow:0 10px 30px -12px rgba(0,0,0,.7);font-size:12.5px;font-variant-numeric:tabular-nums}
@@ -608,4 +608,4 @@ h1{font-size:28px;font-weight:600;letter-spacing:-.8px;line-height:1.2;margin:0 
 @media (max-width:640px){.details-clear{margin-left:0}}
 @container ai-limits (max-width:980px){.ai-limits-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.ai-limits-grid.count-3 > :last-child{grid-column:1 / -1}.ai-limits-grid.count-3 > :last-child .ai-limit-body.grouped{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @container ai-limits (max-width:640px){.ai-limits-grid,.ai-limits-grid.count-2{grid-template-columns:minmax(0,1fr);padding:0 12px 14px}.ai-limits-grid.count-3 > :last-child{grid-column:auto}.ai-limits-grid.count-3 > :last-child .ai-limit-body.grouped{grid-template-columns:minmax(0,1fr)}.ai-limit-card{padding:14px}.ai-limit-card:hover{box-shadow:none}.ai-history{margin:0 12px 14px}}
-@media (max-width:640px){.details-box{margin:0 14px 14px}}
+@media (max-width:640px){.details-box{margin:0 14px 14px}.stat-sub,.stat-link .stat-sub{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal;overflow:hidden;text-overflow:ellipsis;line-height:1.35}.stat-sub svg{display:inline;vertical-align:-2px;margin-right:3px}}
