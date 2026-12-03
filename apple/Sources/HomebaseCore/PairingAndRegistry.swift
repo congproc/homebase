@@ -127,7 +127,9 @@ public enum FleetAddressValidator {
         defaultPort: Int? = 8443
     ) throws -> String {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.filter({ $0 == ":" }).count >= 2 {
+        // Count colons after the scheme: "https://host:8443" has two colons but is not IPv6.
+        let afterScheme = trimmed.lowercased().hasPrefix("https://") ? String(trimmed.dropFirst("https://".count)) : trimmed
+        if afterScheme.filter({ $0 == ":" }).count >= 2 {
             throw RegistryValidationError.invalidAddress("Enter a Tailscale MagicDNS name (e.g. nas.tail1234.ts.net:8443), not an IP address.")
         }
         guard let normalized = normalizeAddress(trimmed) else {
