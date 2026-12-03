@@ -2,6 +2,7 @@ import {useState} from 'react';
 import {AlertTriangle, Plug} from 'lucide-react';
 import {AreaChart} from './components/charts';
 import {Panel, Pill, Skeleton} from './components/panels';
+import {OWNER_ONLY_SETTINGS, PlugDialog, useSettings} from './components/SettingsForms';
 import {cost, elapsed, energy, money, usePolled, watts} from './lib/format';
 import type {Energy, EnergyEstimate, EnergyLive} from './lib/types';
 
@@ -44,12 +45,21 @@ function CostSection({est}: {est: EnergyEstimate}) {
   </div>;
 }
 
-export default function EnergyPanel({live}: {live?: EnergyLive}) {
+export default function EnergyPanel({live, token}: {live?: EnergyLive; token?: string}) {
   const [data] = usePolled<Energy>('/api/energy', 30000);
-  if (live && !live.configured) return <Panel title="Power consumption" sub="Measure what the whole server draws from the wall with a Tapo P110 / P110M / P115 smart plug">
-    <p className="en-setup">Add the plug to <code>~/.config/homebase/config.json</code> and restart Homebase:
-      <code>{'"energy": {"tapo": {"host": "192.168.1.x", "email": "…", "password": "…"}, "pricePerKwh": 3000, "currency": "VND"}'}</code>
-      Use your Tapo account login and turn on <em>Third-Party Compatibility</em> in the Tapo app (Me → Third-Party Services).</p></Panel>;
+  const [plugOpen, setPlugOpen] = useState(false);
+  const {settings, forbidden, error, reload, setSettings} = useSettings(plugOpen);
+  const plugDialog = <PlugDialog open={plugOpen} onClose={() => setPlugOpen(false)} token={token}
+    settings={settings} onSaved={setSettings} loadStatus={forbidden ? OWNER_ONLY_SETTINGS : error
+      ? <>{error} <button type="button" className="text-button" onClick={reload}>Try again</button></>
+      : undefined} />;
+  if ((live?.configured ?? data?.configured) === false) return <Panel title="Power consumption"
+    sub="Measure what the whole server draws from the wall with a Tapo P110 / P110M / P115 smart plug">
+    <div className="en-setup">
+      <button type="button" className="button primary" disabled={!token} onClick={() => setPlugOpen(true)}>Connect your smart plug</button>
+    </div>
+    {plugDialog}
+  </Panel>;
   const e = {...data, ...(live?.at && (!data?.at || live.at > data.at) ? live : {})} as Energy;
   if (!data && !live) return <Panel title="Power consumption"><div className="en-body"><Skeleton h={220} /></div></Panel>;
   const dev = e.device, h = e.history, price = (wh: number) => cost(wh, e.pricePerKwh, e.currency), est = data?.estimate ?? null;
@@ -77,9 +87,11 @@ export default function EnergyPanel({live}: {live?: EnergyLive}) {
         <Bars title="Monthly" items={sinceFirst(h.months, 3).map(x => ({label: `${MONTHS[Number(x.month.slice(5)) - 1]} ${x.month.slice(0, 4)}`, value: x.wh}))} format={v => `${energy(v)}${price(v) ? ` · ${price(v)}` : ''}`} />
         {est && est.log.days.length > 0 && <Bars title="On-time per day" items={est.log.days.map(x => ({label: dayLabel(x.date), value: x.awakeHours}))} format={v => `${v.toFixed(1)} h on`} />}
       </div></> : e.available && <div className="en-body"><Skeleton h={170} /></div>}
-    <p className="en-foot"><Plug size={13} /> The plug measures everything plugged into it, so this is the server's draw at the wall. Its own meter keeps recording while the dashboard is closed and while the server sleeps.
+    <p className="en-foot"><Plug size={13} aria-hidden="true" /><span>The plug measures everything plugged into it, so this is the server's draw at the wall. Its own meter keeps recording while the dashboard is closed and while the server sleeps.
       {dev?.onFor != null && ` Plug powered for ${elapsed(dev.onFor)}.`}{dev?.firmware && ` Firmware ${dev.firmware.split(' ')[0]}.`}
-      {est ? <> Costs use {est.tariff.name}{est.tariff.effective ? ` (from ${est.tariff.effective})` : ''} plus {Math.round(est.tariff.vat * 100)}% VAT. {est.householdKwh ? `The server’s kWh are priced on top of a ${est.householdKwh} kWh/month household, which is what your bill drops by if the server is off.` : 'The server is priced as if it had its own meter.'} Change "tariff", "vat" or "householdKwh" under "energy" in the config.</>
-        : ' Add "tariff": "evn" (or "pricePerKwh" and "currency") under "energy" in the config to see costs.'}</p>
+      {est && <> Costs use {est.tariff.name}{est.tariff.effective ? ` (from ${est.tariff.effective})` : ''} plus {Math.round(est.tariff.vat * 100)}% VAT. {est.householdKwh ? `The server’s kWh are priced on top of a ${est.householdKwh} kWh/month household, which is what your bill drops by if the server is off.` : 'The server is priced as if it had its own meter.'}</>}
+      {' '}<button type="button" className="text-button" disabled={!token} onClick={() => setPlugOpen(true)}>Edit plug &amp; electricity price</button>
+    </span></p>
+    {plugDialog}
   </Panel>;
 }

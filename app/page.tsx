@@ -13,6 +13,7 @@ const EnergyPanel = lazy(() => import('../src/EnergyPanel'));
 const PowerProfilePanel = lazy(() => import('../src/PowerProfilePanel').then(m => ({default: m.PowerProfilePanel})));
 const AdvisorPanel = lazy(() => import('../src/PowerProfilePanel').then(m => ({default: m.AdvisorPanel})));
 const SetupPanel = lazy(() => import('../src/HostPanels').then(m => ({default: m.SetupPanel})));
+const SettingsPanel = lazy(() => import('../src/components/SettingsForms').then(m => ({default: m.SettingsPanel})));
 const OfflineCachePanel = lazy(() => import('../src/HostPanels').then(m => ({default: m.OfflineCachePanel})));
 const FeaturesPanel = lazy(() => import('../src/HostPanels').then(m => ({default: m.FeaturesPanel})));
 const MachinePower = lazy(() => import('../src/HostPanels').then(m => ({default: m.MachinePower})));
@@ -345,8 +346,8 @@ function Home() {
           onConfirm={async (c, act) => { if (await ask({title: `${act === 'stop' ? 'Stop' : 'Restart'} ${c.Names}?`, body: `This interrupts whatever is running in the container. ${act === 'stop' ? 'It stays stopped until you start it again.' : 'It should be back within a few seconds.'}`, confirm: act === 'stop' ? 'Stop container' : 'Restart container', destructive: act === 'stop'})) action('docker', c.ID, act, c.Names); }} />
           : <PowerPanel mode="services" token={liveToken} />)}</Suspense>}
         {page === 'AI & terminals' && <>{has('ai') && <Suspense fallback={pageFallback}><AiLimitsPanel now={now} refreshTick={refreshTick} /></Suspense>}{has('ai') && <AiPanel d={d} detailed busy={busy || !liveToken} pending={pending} onAgent={agentAction} />}{has('ai') && !!d?.models.length && <ModelsPanel d={d} />}{has('tmux') && <TmuxPanel d={d} now={now} busy={busy || !liveToken} pending={pending} onOpen={n => action('tmux', n, 'capture')} onCreate={() => setCreating(true)} onKill={killSession} />}</>}
-        {page === 'Power' && <Suspense fallback={pageFallback}>{tab === 'usage' && <EnergyPanel live={d?.energy} />}{tab === 'save' && <><PowerProfilePanel token={liveToken} now={now} /><AdvisorPanel go={setPage} /></>}{tab === 'sleep' && <PowerPanel mode="settings" token={liveToken} />}</Suspense>}
-        {page === 'Host' && <><Suspense fallback={pageFallback}><SetupPanel token={liveToken} user={d?.user} /><UpdatePanel token={liveToken} user={d?.user} now={now} autoStart={updateReq} /><OfflineCachePanel /></Suspense><HostDetails d={d} uptime={uptime} /><Suspense fallback={null}><FeaturesPanel features={d?.features} /></Suspense></>}
+        {page === 'Power' && <Suspense fallback={pageFallback}>{tab === 'usage' && <EnergyPanel live={d?.energy} token={liveToken} />}{tab === 'save' && <><PowerProfilePanel token={liveToken} now={now} /><AdvisorPanel go={setPage} /></>}{tab === 'sleep' && <PowerPanel mode="settings" token={liveToken} />}</Suspense>}
+        {page === 'Host' && <><Suspense fallback={pageFallback}><SetupPanel token={liveToken} user={d?.user} /><UpdatePanel token={liveToken} user={d?.user} now={now} autoStart={updateReq} /><SettingsPanel token={liveToken} /><OfflineCachePanel /></Suspense><HostDetails d={d} uptime={uptime} /><Suspense fallback={null}><FeaturesPanel features={d?.features} /></Suspense></>}
         <footer className="page-footer"><span><span className="tiny-dot" /> {error ? 'Readings may be stale' : 'Direct from your machine. No cloud required.'}</span>
           <span className="hide-sm">Press <kbd>1</kbd>–<kbd>{pages.length}</kbd> to switch pages · <kbd>R</kbd> to refresh</span></footer>
       </div>

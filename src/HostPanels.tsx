@@ -189,10 +189,7 @@ export function FeaturesPanel({features}: {features?: Features}) {
         <div><strong>{info.name}</strong><small>{f.on ? info.where : info.enable}</small></div>
         <Pill on={f.on}>{f.on ? 'Shown' : 'Hidden'}</Pill></div>;
     })}</div>
-    <details className="details-box">
-      <summary>Advanced: manually show or hide features</summary>
-      <p className="feature-foot">Features are detected automatically. To override one, add <code>{'"features": {"docker": false}'}</code> (or <code>true</code>) to <code>~/.config/homebase/config.json</code> and restart Homebase.</p>
-    </details>
+    <p className="feature-foot">Change what's shown under Settings above.</p>
   </Panel>;
 }
 

@@ -609,3 +609,33 @@ h1{font-size:28px;font-weight:600;letter-spacing:-.8px;line-height:1.2;margin:0 
 @container ai-limits (max-width:980px){.ai-limits-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.ai-limits-grid.count-3 > :last-child{grid-column:1 / -1}.ai-limits-grid.count-3 > :last-child .ai-limit-body.grouped{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @container ai-limits (max-width:640px){.ai-limits-grid,.ai-limits-grid.count-2{grid-template-columns:minmax(0,1fr);padding:0 12px 14px}.ai-limits-grid.count-3 > :last-child{grid-column:auto}.ai-limits-grid.count-3 > :last-child .ai-limit-body.grouped{grid-template-columns:minmax(0,1fr)}.ai-limit-card{padding:14px}.ai-limit-card:hover{box-shadow:none}.ai-history{margin:0 12px 14px}}
 @media (max-width:640px){.details-box{margin:0 14px 14px}.stat-sub,.stat-link .stat-sub{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal;overflow:hidden;text-overflow:ellipsis;line-height:1.35}.stat-sub svg{display:inline;vertical-align:-2px;margin-right:3px}}
+
+/* Dashboard settings */
+.settings-list .feature-row > div:not(.settings-options){overflow-wrap:anywhere}
+.settings-row > .settings-options{flex:none;flex-direction:row;gap:2px}
+.settings-options button:focus-visible{outline:2px solid var(--lime);outline-offset:1px}
+.settings-options button:disabled,.en-foot .text-button:disabled{opacity:.5;cursor:not-allowed}
+.settings-rename{display:flex;align-items:center;gap:6px;flex:1.6;min-width:0}
+.settings-rename input{min-width:0;margin:0}
+.settings-features-title{margin:8px 20px 0;padding-top:12px;border-top:1px solid var(--line-soft);font-size:13.5px}
+.settings-feature-actions{display:flex;justify-content:flex-end;padding:6px 20px 18px}
+.settings-dialog{width:min(580px,calc(100% - 2rem))}
+.settings-form,.settings-fields{display:grid;gap:12px}
+.settings-fields{margin:0;padding:0;border:0;min-width:0}
+.settings-form input{margin:4px 0 0}
+.settings-form .form-help{margin:0}
+.settings-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px}
+.settings-price{padding-top:8px}
+.settings-price legend{padding:0;font-size:14px;font-weight:600}
+.settings-price .settings-options{flex-wrap:wrap}
+.settings-test{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.settings-actions .danger-outline{margin-right:auto}
+.settings-load{color:var(--text-2);font-size:13px}
+
+@media (max-width:640px){
+  .settings-row{flex-wrap:wrap}
+  .settings-rename{flex-basis:100%}
+  .settings-grid{grid-template-columns:minmax(0,1fr)}
+  .settings-features-title{margin-inline:14px}
+  .settings-feature-actions{padding-inline:14px}
+}
