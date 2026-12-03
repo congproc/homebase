@@ -387,7 +387,7 @@ function isValidSnapshot(value) {
 export function createTrueNasAdapter({
   client,
   displayName,
-  version = '2.7.1',
+  version = '2.8.0',
   timeoutMs = 10_000,
   baseBackoffMs = 15_000,
   maxBackoffMs = 300_000,
