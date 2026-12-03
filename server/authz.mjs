@@ -6,10 +6,11 @@ const VIEWER_GET = new Set([
   '/api/update', '/api/alerts', '/api/traffic', '/api/ai/limits', '/api/storage', '/api/identity', '/api/summary', '/api/discovery', '/api/capabilities',
 ]);
 const OPERATOR_GET = new Set(['/api/storage/trash', '/api/storage/cleanup', '/api/storage/item', '/api/storage/tree']);
-const OWNER_GET = new Set(['/api/fleet/origins', '/api/setup']);
+const OWNER_GET = new Set(['/api/fleet/origins', '/api/setup', '/api/settings']);
 const OPERATOR_POST = new Set(['/api/action', '/api/alerts', '/api/traffic/control', '/api/profile', '/api/power']);
 const FLEET_ORIGINS_ACTIONS = new Map([['add', 'owner'], ['remove', 'owner']]);
 const SETUP_ACTIONS = new Map([['power', 'owner'], ['tailscale', 'owner']]);
+const SETTINGS_ACTIONS = new Map([['save', 'owner'], ['test-plug', 'owner']]);
 const UPDATE_ACTIONS = new Map([['check', 'operator'], ['apply', 'owner']]);
 const STORAGE_ACTIONS = new Map([
   ['scan', 'operator'], ['cancel', 'operator'], ['cleanup', 'owner'], ['delete-prepare', 'owner'],
@@ -29,6 +30,8 @@ export function requiredRole(method, legacyPath, payload) {
     if (legacyPath === '/api/storage') return STORAGE_ACTIONS.get(payload?.action) ?? null;
     if (legacyPath === '/api/fleet/origins') return FLEET_ORIGINS_ACTIONS.get(payload?.action) ?? null;
     if (legacyPath === '/api/setup') return SETUP_ACTIONS.get(payload?.action) ?? null;
+    // The settings handler reports malformed actions after the owner check.
+    if (legacyPath === '/api/settings') return SETTINGS_ACTIONS.get(payload?.action) ?? 'owner';
   }
   return null;
 }

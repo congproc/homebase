@@ -329,6 +329,108 @@
         }
       }
     },
+    "/api/v1/settings": {
+      "get": {
+        "operationId": "getSettings",
+        "summary": "Get in-app settings",
+        "description": "Same-origin owner-only endpoint. Plug credentials are represented by a password presence flag.",
+        "tags": [
+          "control"
+        ],
+        "x-homebase-role": "owner",
+        "responses": {
+          "200": {
+            "description": "Enveloped settings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "postSettings",
+        "summary": "Save a settings section or test the Tapo plug",
+        "description": "Same-origin owner-only endpoint. A save can schedule a restart. At most one plug test runs at a time, with a limit of 10 per minute.",
+        "tags": [
+          "control"
+        ],
+        "x-homebase-role": "owner",
+        "x-homebase-role-by-action": {
+          "save": "owner",
+          "test-plug": "owner"
+        },
+        "security": [
+          {
+            "ServerToken": [],
+            "HomebaseHost": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ServerTokenHeader"
+          },
+          {
+            "$ref": "#/components/parameters/HomebaseHostHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsPostBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Enveloped save or plug test result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsPostEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/WrongHost"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/capabilities": {
       "get": {
         "operationId": "getCapabilities",
@@ -1618,6 +1720,16 @@
           }
         }
       },
+      "RateLimited": {
+        "description": "A plug test is already running or the per-minute limit was reached (error.code = rate_limited).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
       "InternalError": {
         "description": "Unexpected server error (error.code = internal).",
         "content": {
@@ -1630,6 +1742,497 @@
       }
     },
     "schemas": {
+      "Settings": {
+        "type": "object",
+        "required": [
+          "general",
+          "energy",
+          "features",
+          "discovery",
+          "restart"
+        ],
+        "properties": {
+          "general": {
+            "type": "object",
+            "required": [
+              "displayName",
+              "hostname"
+            ],
+            "properties": {
+              "displayName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "hostname": {
+                "type": "string"
+              }
+            }
+          },
+          "energy": {
+            "type": "object",
+            "required": [
+              "plug",
+              "tariff",
+              "householdKwh"
+            ],
+            "properties": {
+              "plug": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "host",
+                      "email",
+                      "hasPassword"
+                    ],
+                    "properties": {
+                      "host": {
+                        "type": "string"
+                      },
+                      "email": {
+                        "type": "string"
+                      },
+                      "hasPassword": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "tariff": {
+                "type": "object",
+                "required": [
+                  "preset",
+                  "pricePerKwh",
+                  "currency",
+                  "vat"
+                ],
+                "properties": {
+                  "preset": {
+                    "type": "string",
+                    "enum": [
+                      "evn",
+                      "flat",
+                      "custom",
+                      "none"
+                    ]
+                  },
+                  "pricePerKwh": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "currency": {
+                    "type": "string"
+                  },
+                  "vat": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                }
+              },
+              "householdKwh": {
+                "type": "number",
+                "minimum": 0
+              }
+            }
+          },
+          "features": {
+            "type": "object",
+            "required": [
+              "docker",
+              "tmux",
+              "ai",
+              "traffic",
+              "energy",
+              "gpu"
+            ],
+            "properties": {
+              "docker": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "tmux": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "ai": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "traffic": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "energy": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "gpu": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          },
+          "discovery": {
+            "type": "object",
+            "required": [
+              "enabled"
+            ],
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              }
+            }
+          },
+          "restart": {
+            "type": "object",
+            "required": [
+              "supported"
+            ],
+            "properties": {
+              "supported": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
+      "SettingsEnvelope": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Envelope"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/Settings"
+              }
+            }
+          }
+        ]
+      },
+      "SettingsPostBody": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "action",
+              "section",
+              "displayName"
+            ],
+            "properties": {
+              "action": {
+                "const": "save"
+              },
+              "section": {
+                "const": "general"
+              },
+              "displayName": {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "action",
+              "section",
+              "plug",
+              "tariff",
+              "householdKwh"
+            ],
+            "properties": {
+              "action": {
+                "const": "save"
+              },
+              "section": {
+                "const": "energy"
+              },
+              "plug": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "host",
+                      "email"
+                    ],
+                    "properties": {
+                      "host": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9.-]{1,253}$"
+                      },
+                      "email": {
+                        "type": "string",
+                        "minLength": 3,
+                        "maxLength": 254,
+                        "pattern": "@"
+                      },
+                      "password": {
+                        "type": "string",
+                        "maxLength": 256,
+                        "writeOnly": true,
+                        "description": "Omit or send an empty string to keep the stored password."
+                      }
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "tariff": {
+                "type": "object",
+                "required": [
+                  "preset"
+                ],
+                "properties": {
+                  "preset": {
+                    "type": "string",
+                    "enum": [
+                      "evn",
+                      "flat",
+                      "custom",
+                      "none"
+                    ]
+                  },
+                  "pricePerKwh": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "currency": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z₫$€£¥ ]{0,8}$"
+                  },
+                  "vat": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                },
+                "if": {
+                  "properties": {
+                    "preset": {
+                      "const": "flat"
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "pricePerKwh",
+                    "currency"
+                  ],
+                  "properties": {
+                    "pricePerKwh": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "exclusiveMaximum": 10000000
+                    }
+                  }
+                }
+              },
+              "householdKwh": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100000
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "action",
+              "section",
+              "overrides"
+            ],
+            "properties": {
+              "action": {
+                "const": "save"
+              },
+              "section": {
+                "const": "features"
+              },
+              "overrides": {
+                "type": "object",
+                "required": [],
+                "properties": {
+                  "docker": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "tmux": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "ai": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "traffic": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "energy": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "gpu": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "action",
+              "section",
+              "enabled"
+            ],
+            "properties": {
+              "action": {
+                "const": "save"
+              },
+              "section": {
+                "const": "discovery"
+              },
+              "enabled": {
+                "type": "boolean"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "action",
+              "host",
+              "email"
+            ],
+            "properties": {
+              "action": {
+                "const": "test-plug"
+              },
+              "host": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9.-]{1,253}$"
+              },
+              "email": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 254,
+                "pattern": "@"
+              },
+              "password": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "writeOnly": true,
+                "description": "May be omitted when the host and email match the stored plug."
+              }
+            }
+          }
+        ]
+      },
+      "SettingsPostEnvelope": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Envelope"
+          },
+          {
+            "properties": {
+              "data": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "saved",
+                      "restarting",
+                      "settings"
+                    ],
+                    "properties": {
+                      "saved": {
+                        "const": true
+                      },
+                      "restarting": {
+                        "type": "boolean"
+                      },
+                      "settings": {
+                        "$ref": "#/components/schemas/Settings"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "ok",
+                      "model",
+                      "name"
+                    ],
+                    "properties": {
+                      "ok": {
+                        "const": true
+                      },
+                      "model": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
       "Envelope": {
         "type": "object",
         "description": "Standard v1 success response envelope.",
@@ -1676,6 +2279,7 @@
           "wrong_host",
           "unsupported_media_type",
           "too_large",
+          "rate_limited",
           "internal"
         ]
       },

@@ -114,7 +114,7 @@ test('every operation declares a valid x-homebase-role and a unique operationId'
 
 test('every POST operation declares both required security headers and application/json body', () => {
   const posts = allOperations(doc).filter(entry => entry.method === 'post');
-  assert.equal(posts.length, 10);
+  assert.equal(posts.length, 11);
 
   for (const {path, op} of posts) {
     const resolvedParams = (op.parameters || []).map(p => (p.$ref ? resolvePointer(doc, p.$ref) : p));
@@ -178,6 +178,7 @@ test('core schemas cover envelope, error codes, identity, capabilities, and stat
     'wrong_host',
     'unsupported_media_type',
     'too_large',
+    'rate_limited',
     'internal',
   ]);
 

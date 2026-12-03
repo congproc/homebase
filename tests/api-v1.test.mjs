@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {PROTOCOL, apiCapabilities, createV1Router, envelope, errorEnvelope, toLegacy} from '../server/api-v1.mjs';
 import {authorize} from '../server/authz.mjs';
+import {corsHeaders} from '../server/cors.mjs';
 
 const hostId = '550e8400-e29b-41d4-a716-446655440000';
 const identity = {hostId, displayName: 'homeserver', createdAt: 1000, warnings: ['machine-changed']};
@@ -322,4 +323,41 @@ test('POST handler failures return 400 bad_request', async () => {
   const readBody = async () => ({ok: true, payload: {action: 'unknown'}});
   const req = request('/api/v1/update', {method: 'POST', headers: postHeaders, readBody});
   assertError(await router.handle(req), 400, 'bad_request', 'Unsupported action');
+});
+
+test('settings dispatches for owners only and uses the standard POST checks and error envelopes', async () => {
+  const pathname = '/api/v1/settings';
+  const actor = {role: 'owner'};
+  const data = {saved: true};
+  const router = makeRouter({authorize, settings: {
+    get: () => data,
+    post: (payload, caller) => {
+      assert.equal(caller, actor);
+      if (payload.action === 'test-plug') throw Object.assign(Error('Try again in a minute'), {status: 429});
+      if (payload.action !== 'save') throw Error('Choose a valid settings action');
+      return data;
+    },
+  }});
+  const post = (action, overrides = {}) => request(pathname, {
+    method: 'POST', headers: postHeaders, actor,
+    readBody: async () => ({ok: true, payload: {action}}), ...overrides,
+  });
+
+  assert.deepEqual((await router.handle(request(pathname, {actor}))).body.data, data);
+  assert.deepEqual((await router.handle(post('save'))).body.data, data);
+  assertError(await router.handle(post('test-plug')), 429, 'rate_limited', 'Try again in a minute');
+  assertError(await router.handle(post('unknown')), 400, 'bad_request', 'Choose a valid settings action');
+  assertError(await router.handle(post('save', {headers: {}, readBody: unexpected})),
+    403, 'forbidden', 'Refresh the dashboard and try again');
+  assertError(await router.handle(post('save', {headers: {'x-server-token': 'token'}, readBody: unexpected})),
+    409, 'wrong_host', 'X-Homebase-Host does not match this host');
+  for (const role of ['viewer', 'operator']) {
+    for (const req of [request(pathname, {actor: {role}}), post('save', {actor: {role}}), post('test-plug', {actor: {role}})]) {
+      assertError(await router.handle(req), 403, 'forbidden', 'This needs the owner role');
+    }
+  }
+  const origin = 'https://fleet.example.test';
+  for (const method of ['OPTIONS', 'GET', 'POST']) {
+    assert.equal(corsHeaders({method, pathname, origin, allowedOrigins: [origin]}), null);
+  }
 });

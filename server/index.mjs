@@ -3,6 +3,7 @@ import {createV1Router, errorEnvelope, V1_POST} from './api-v1.mjs';
 import {createAudit} from './audit.mjs';
 import {authorize} from './authz.mjs';
 import {config, CONFIG_PATH, ROOT} from './config.mjs';
+import {serializeConfigOperation} from './config-file.mjs';
 import {corsHeaders, fleetConnectSrc, FLEET_READ_PATHS} from './cors.mjs';
 import {createDiscovery} from './discovery.mjs';
 import {createFleetOrigins} from './fleet-origins.mjs';
@@ -10,6 +11,7 @@ import {loadIdentity} from './identity.mjs';
 import {buildPairingUrl} from './pair.mjs';
 import {prepareServeSocket, listenServeSocket} from './serve-socket.mjs';
 import {createSetup} from './setup.mjs';
+import {createSettings} from './settings.mjs';
 import {getPowerState, savePowerSettings} from './services.mjs';
 import {getTraffic, updateControl} from './traffic.mjs';
 import {checkAlerts, getAlerts, unreadAlerts, updateAlerts} from './alerts.mjs';
@@ -272,7 +274,7 @@ async function handlePost(pathname, p) {
   await collect({refreshDocker: kind === 'docker'}); return {output: r.output};
 }
 
-const POST_PATHS = new Set(V1_POST.filter(suffix => suffix !== 'fleet/origins' && suffix !== 'setup').map(suffix => `/api/${suffix}`));
+const POST_PATHS = new Set(V1_POST.filter(suffix => !['fleet/origins', 'setup', 'settings'].includes(suffix)).map(suffix => `/api/${suffix}`));
 
 function checkToken(headers) {
   const supplied = Buffer.from(String(headers['x-server-token'] || '')), expected = Buffer.from(token);
@@ -358,7 +360,12 @@ const v1 = createV1Router({
       throw new Error('Unsupported action');
     },
   },
-  setup,
+  setup: {
+    status: setup.status,
+    // Tailscale setup writes the same config file as settings and fleet origins.
+    run: payload => payload?.action === 'tailscale' ? serializeConfigOperation(() => setup.run(payload)) : setup.run(payload),
+  },
+  settings: createSettings({configPath: CONFIG_PATH, hostname: HOSTNAME, audit}),
   legacyPost: handlePost,
   checkToken,
   authorize,
@@ -374,6 +381,7 @@ async function handle(req, res, transport) {
   if (cors) for (const [name, value] of Object.entries(cors)) res.setHeader(name, value);
   const preflight = cors !== null && method === 'OPTIONS';
   const isV1 = pathname.startsWith('/api/v1/');
+  const isSettings = pathname === '/api/v1/settings';
   let actor, attemptedLogin, payload, auditError;
   const reply = (status, data) => {
     if (status >= 400) auditError = isV1 ? data.error.message : data.error;
@@ -401,7 +409,7 @@ async function handle(req, res, transport) {
     actor = access.actor;
     if (preflight) return res.writeHead(204, SECURITY_HEADERS).end();
     if (pathname === '/api' || pathname.startsWith('/api/')) {
-      if (!((method === 'GET' || method === 'OPTIONS') && (FLEET_READ_PATHS.includes(pathname) || pathname === '/api/v1/discovery' || pathname === '/api/v1/fleet/origins' || pathname === '/api/v1/setup'))) await markViewed();
+      if (!((method === 'GET' || method === 'OPTIONS') && (FLEET_READ_PATHS.includes(pathname) || pathname === '/api/v1/discovery' || pathname === '/api/v1/fleet/origins' || pathname === '/api/v1/setup' || isSettings))) await markViewed();
       if (isV1) {
         const {status, body} = await v1.handle({method, pathname, url, headers: req.headers, readBody: readRequestBody, actor});
         return reply(status, body);
@@ -436,12 +444,13 @@ async function handle(req, res, transport) {
     reply(500, isV1 ? errorEnvelope(v1Host, 'internal', message) : {error: message});
   } finally {
     const status = res.statusCode;
-    if (!(preflight && res.statusCode === 204) && (method === 'POST' || status === 403)) {
+    const settingsSaveAudited = isSettings && method === 'POST' && status === 200 && payload?.action === 'save';
+    if (!settingsSaveAudited && !(preflight && status === 204) && (method === 'POST' || status === 403)) {
       audit.record({
         actor: actor ? actor.login ?? 'local' : 'unknown', role: actor?.role ?? null,
-        attemptedLogin, transport, method, path: pathname, payload,
+        attemptedLogin, transport, method, path: pathname, payload: isSettings ? undefined : payload,
         outcome: status === 403 ? 'denied' : status >= 400 ? 'error' : 'ok',
-        error: auditError ?? (status === 403 ? 'Forbidden' : undefined),
+        error: isSettings ? undefined : auditError ?? (status === 403 ? 'Forbidden' : undefined),
       });
     }
   }
