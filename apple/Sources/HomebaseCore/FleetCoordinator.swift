@@ -290,7 +290,10 @@ public final class FleetCoordinator {
                 next.connection = .unreachable(reason: reason)
             }
 
-        case .invalidEndpoint, .serverError(let reason):
+        case .invalidEndpoint:
+            next.connection = .unreachable(reason: error.localizedDescription)
+
+        case .serverError(let reason):
             next.connection = .unreachable(reason: reason)
         }
 

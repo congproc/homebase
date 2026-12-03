@@ -521,3 +521,15 @@ test('a failed half-open trial restarts the force-blocked window', async () => {
   await integ.run({force: true});
   assert.equal(calls, 4);
 });
+
+test('a hung collector still times out when nothing else keeps the process alive', async () => {
+  const {execFile} = await import('node:child_process');
+  const {fileURLToPath} = await import('node:url');
+  const moduleUrl = new URL('../server/integration.mjs', import.meta.url).href;
+  const script = `import {createIntegration} from ${JSON.stringify(moduleUrl)};
+const integ = createIntegration({name: 'x', timeoutMs: 20, collect: () => new Promise(() => {})});
+integ.run().then(r => console.log('resolved:' + r.health.reason));`;
+  const out = await new Promise((resolve, reject) => execFile(process.execPath, ['--input-type=module', '-e', script],
+    {cwd: fileURLToPath(new URL('..', import.meta.url)), timeout: 10000}, (err, stdout) => err ? reject(err) : resolve(stdout)));
+  assert.equal(out.trim(), 'resolved:timeout');
+});

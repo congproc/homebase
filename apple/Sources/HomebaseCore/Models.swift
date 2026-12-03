@@ -120,7 +120,7 @@ public struct ProcessInfoItem: Codable, Equatable, Sendable, Identifiable {
 }
 
 public struct ContainerItem: Codable, Equatable, Sendable, Identifiable {
-    public var id: String { ID }
+    public var id: String { self.ID }
     public let ID: String
     public let Names: String
     public let Image: String
