@@ -1,5 +1,5 @@
-import {useCallback, useEffect, useState} from 'react';
-import {AlertTriangle, Archive, ArrowUpRight, Check, Clock, Globe, Info, Monitor, MonitorOff, Moon, Play, Power as PowerIcon, RefreshCw, RotateCcw, ShieldCheck, Sun, Trash2} from 'lucide-react';
+import {useCallback, useEffect, useId, useRef, useState} from 'react';
+import {AlertTriangle, ArrowUpRight, Check, ChevronDown, Clock, Globe, Monitor, MonitorOff, Moon, Play, Power as PowerIcon, RefreshCw, RotateCcw, ShieldCheck, Sun, Trash2} from 'lucide-react';
 import {toast} from 'sonner';
 import {Switch, useConfirm} from './components/ui';
 import {PowerSetupNotice} from './components/PowerSetup';
@@ -67,11 +67,11 @@ function DesktopPanel({token}: {token?: string}) {
   </Panel>;
 }
 
-export default function PowerPanel({mode, token}: {mode: 'services' | 'settings'; token?: string}) {
+export default function PowerPanel({mode, token, refreshTick = 0}: {mode: 'services' | 'settings'; token?: string; refreshTick?: number}) {
   const cachedPower = getCached<Power>('/api/power');
   const [power, setPower] = useState<Power | null>(cachedPower), [draft, setDraft] = useState<Config | null>(() => cachedPower ? structuredClone(cachedPower.config) : null);
   const [error, setError] = useState(''), [saving, setSaving] = useState(false), [pending, setPending] = useState<string | null>(null);
-  const ask = useConfirm();
+  const ask = useConfirm(), [openId, setOpenId] = useState<string | null>(null), uid = useId();
   const refresh = useCallback(async () => {
     try { const r = await fetch('/api/power'); if (!r.ok) throw Error('Unable to read sleep settings'); const v = setCached('/api/power', await r.json() as Power); setPower(v); setDraft(old => old ?? structuredClone(v.config)); setError(''); }
     catch (e) { setError((e as Error).message); }
@@ -82,6 +82,8 @@ export default function PowerPanel({mode, token}: {mode: 'services' | 'settings'
     document.addEventListener('visibilitychange', onVis);
     return () => { clearTimeout(f); clearInterval(id); document.removeEventListener('visibilitychange', onVis); };
   }, [refresh]);
+  const seenTick = useRef(refreshTick);
+  useEffect(() => { if (refreshTick !== seenTick.current) { seenTick.current = refreshTick; void refresh(); } }, [refreshTick, refresh]);
 
   const save = async (cfg: Config) => {
     if (!token) return; setSaving(true);
@@ -93,7 +95,7 @@ export default function PowerPanel({mode, token}: {mode: 'services' | 'settings'
     if (action !== 'start' && !(await ask({title: `${action === 'stop' ? 'Stop' : 'Restart'} ${s.name}?`, confirm: action === 'stop' ? 'Stop service' : 'Restart service', destructive: action === 'stop',
       body: s.id === 'user:homebase.service' ? 'The dashboard will disconnect for a few seconds and reconnect automatically.'
         : `${s.unit} will be ${action === 'stop' ? 'stopped' : 'restarted'}. Anyone using it will be disconnected${action === 'stop' ? ' until you start it again' : ' briefly'}.${action === 'stop' && s.bootEnabled ? ' It will still start again at the next boot.' : ''}`}))) return;
-    setPending(s.id);
+    setPending(`${s.id}:${action}`);
     try {
       const r = await apiPost<{output?: string}>('/api/action', token, {kind: 'service', id: s.id, action});
       toast.success(r.output || `${s.name}: ${action} requested`); await refresh();
@@ -106,23 +108,24 @@ export default function PowerPanel({mode, token}: {mode: 'services' | 'settings'
     try { const r = await apiPost<{output?: string}>('/api/action', token, body); toast.success(r.output || fallback); await refresh(); }
     catch (e) { toast.error((e as Error).message, {duration: 10000}); } finally { setPending(null); }
   };
-  const setBoot = (s: HostedService, on: boolean) => post(s.id, {kind: 'service', id: s.id, action: on ? 'enable' : 'disable'}, `${s.name}: updated`);
+  const setBoot = (s: HostedService, on: boolean) => post(`${s.id}:boot`, {kind: 'service', id: s.id, action: on ? 'enable' : 'disable'}, `${s.name}: updated`);
   const retire = async (s: HostedService) => {
     const timer = s.bootTarget && s.bootTarget !== s.unit ? s.bootTarget : s.job?.timer;
     if (!(await ask({title: `Retire ${s.name}?`, confirm: 'Retire service', destructive: true,
       body: `${s.unit}${timer ? ` and ${timer}` : ''} will be stopped, turned off at boot, and moved to Retired services with any override files. Nothing is deleted — you can restore it later.`}))) return;
-    await post(s.id, {kind: 'service', id: s.id, action: 'retire'}, `${s.name}: retired`);
+    await post(`${s.id}:retire`, {kind: 'service', id: s.id, action: 'retire'}, `${s.name}: retired`);
   };
   const retiredDo = async (r: RetiredUnit, action: 'restore' | 'purge') => {
-    if (action === 'purge' && !(await ask({title: `Delete ${r.unit} permanently?`, confirm: 'Delete permanently', destructive: true, body: `The retired unit files for ${r.unit} will be removed. This can't be undone.`}))) return;
+    if (action === 'purge' && !(await ask({title: `Delete ${r.unit} permanently?`, confirm: 'Delete permanently', destructive: true, body: `The retired files for ${r.unit}${r.timer ? ` and ${r.timer}` : ''} will be removed. This can't be undone.`}))) return;
     await post(r.id, {kind: 'retired', id: r.id, scope: r.scope, action}, action === 'restore' ? 'Service restored' : 'Deleted');
   };
   const disabled = saving || !token || !power?.installed;
   if (!power) return error ? <div className="error-banner">{error}</div> : <div className="power-view"><div className="power-summary">{[0, 1, 2].map(i => <div key={i}><Skeleton h={44} /></div>)}</div><Skeleton h={260} /></div>;
   const serviceUrl = (s: HostedService) => !window.location.hostname.endsWith('.ts.net') ? s.url : s.id === 'user:homebase.service' ? window.location.origin : s.remoteUrl?.replaceAll('{hostname}', window.location.hostname);
-  const startup = (s: HostedService) => s.manual ? 'Running manually' : s.bootEnabled ? 'Starts at boot' : s.type === 'oneshot' ? 'Scheduled / on demand' : 'Not enabled at boot';
   const dirty = !!draft && JSON.stringify(draft) !== JSON.stringify(power.config);
-  const active = power.services.filter(s => s.state === 'active'), blocking = power.services.filter(s => s.blockingNow);
+  const isUp = (s: HostedService) => ['active', 'activating', 'reloading'].includes(s.state);
+  const isStopped = (s: HostedService) => s.state === 'inactive' || s.state === 'failed';
+  const active = power.services.filter(isUp), blocking = power.services.filter(s => s.blockingNow);
   const notice = (title: string, text: string) => <PowerSetupNotice token={token} title={title} text={text} command={power.setupCommand} onDone={() => { void refresh(); }} />;
 
   return <div className="power-view">
@@ -133,58 +136,88 @@ export default function PowerPanel({mode, token}: {mode: 'services' | 'settings'
       notice('Enable start/stop for system services', 'User apps can be controlled now. Confirm your password once to also allow start, stop and restart for system services such as Ollama.')}
     {mode === 'services' ? <>
       <div className="power-summary">
-        <div><span className="summary-icon"><Globe size={17} /></span><div><strong>{active.length}<small> / {power.services.length}</small></strong><span>services running</span></div></div>
-        <div><span className={`summary-icon ${blocking.length ? 'amber' : ''}`}><ShieldCheck size={17} /></span><div><strong>{blocking.length}</strong><span>{blocking.length ? `blocking sleep: ${blocking.map(s => s.name).join(', ')}` : 'preventing sleep'}</span></div></div>
-        <div><span className="summary-icon violet"><Moon size={17} /></span><div><strong>{power.config.enabled ? power.config.sleepTime : 'Off'}</strong><span>nightly sleep attempt</span></div></div>
+        <div><span className="summary-icon"><Globe size={17} /></span><div><strong>{active.length}<small> / {power.services.length}</small></strong><span>running</span></div></div>
+        <div><span className={`summary-icon ${blocking.length ? 'amber' : ''}`}><ShieldCheck size={17} /></span><div><strong>{blocking.length}</strong><span>{blocking.length ? `keeping awake: ${blocking.map(s => s.name).join(', ')}` : 'keeping server awake'}</span></div></div>
+        <div><span className="summary-icon violet"><Moon size={17} /></span><div><strong>{power.config.enabled ? power.config.sleepTime : 'Off'}</strong><span>nightly sleep</span></div></div>
       </div>
-      <Panel title="Apps & services" sub="Background apps running on this computer" action={<button className="text-button" onClick={refresh}><RefreshCw size={14} /> Refresh</button>}>
-        {!power.services.length ? <Empty icon={Globe} title="No custom services found" /> : <div className="hosted-services">{power.services.map(s => {
-          const url = serviceUrl(s), up = s.state === 'active' || (!!s.job && s.state === 'activating'), locked = !token || !!pending || (s.scope === 'system' && !power.serviceControl);
-          return <article className={`hosted-service ${up ? 'up' : 'down'}`} key={s.id}>
-            <div className="hosted-title"><span className="hosted-icon"><Globe size={19} /></span>
-              <div><h3 title={s.name}>{s.name}</h3>{s.description && s.description !== s.unit && s.description !== s.name && <p>{s.description}</p>}</div>
-              {s.job && !up ? <span className={`status ${s.job.result && s.job.result !== 'success' ? 'failed' : 'muted'}`}><i />{s.job.result && s.job.result !== 'success' ? 'Last run failed' : 'Scheduled job'}</span>
-                : <Pill on={up}>{up ? (s.job ? 'Running now' : s.subState || 'active') : s.state}</Pill>}</div>
-            <div className="service-meta"><span className="mono">{s.unit}</span><span>·</span><span>{s.scope === 'user' ? 'User service' : 'System service'}</span>{url && up && <a href={url} target="_blank" rel="noreferrer" className="service-open">Open <ArrowUpRight size={13} /></a>}</div>
-            {s.job ? <div className="service-metrics">
-              <div><span>Schedule</span><strong className="mono">{s.job.timer || 'Manual only'}</strong></div><div><span>Next run</span><strong>{up ? 'Running now…' : rel(s.job.next)}</strong></div>
-              <div><span>Last run</span><strong>{rel(s.job.lastExit || s.job.lastStart)}</strong>{s.job.lastStart && s.job.lastExit && <small className={s.job.result === 'success' ? 'lime' : 'service-error'}>{s.job.result === 'success' ? 'Succeeded' : `Failed (${s.job.result}${s.job.exitStatus ? `, exit ${s.job.exitStatus}` : ''})`} · took {Math.max(0, Math.round((Date.parse(s.job.lastExit) - Date.parse(s.job.lastStart)) / 1000))}s</small>}</div>
-              <div><span>Type</span><strong>Runs, then exits</strong></div>
-            </div> : <div className="service-metrics">
-              <div><span>Endpoint</span><strong className="mono">{s.port ? `:${s.port}` : 'Background'}</strong>{s.responding !== undefined && <small className={s.responding ? 'lime' : 'service-error'}>{s.responding ? 'Responding' : 'Not responding'}</small>}</div>
-              <div><span>Uptime</span><strong>{up ? duration(s.startedAt) : '—'}</strong></div>
-              <div><span>Memory</span><strong>{s.memory === null ? '—' : `${(s.memory / 1024 / 1024).toFixed(0)} MB`}</strong></div>
-              <div><span>Startup</span><strong className={s.bootEnabled ? 'lime' : ''}>{startup(s)}</strong></div>
+      {!power.services.length ? <Panel title="Services"><Empty icon={Globe} title="No custom services found" /></Panel> : (() => {
+        const busy = (s: HostedService, what: string) => pending === `${s.id}:${what}`;
+        const locked = (s: HostedService) => !token || !!pending || (s.scope === 'system' && !power.serviceControl);
+        const tone = (s: HostedService) => s.missing || s.state === 'failed' || (s.job?.result && s.job.result !== 'success' && !isUp(s)) ? 'bad' : isUp(s) ? 'up' : 'idle';
+        const fact = (s: HostedService) => {
+          if (s.missing) return s.missing.exec ? 'Program missing' : 'Folder missing';
+          if (s.job) {
+            if (isUp(s)) return 'Running now';
+            const last = s.job.lastExit ? (s.job.result === 'success' ? 'last run OK' : 'last run failed') : null;
+            return [s.job.timer && !s.bootEnabled ? 'Schedule off' : s.job.next ? `Next run ${rel(s.job.next)}` : 'Runs on demand', last].filter(Boolean).join(' · ');
+          }
+          if (s.state === 'failed') return 'Failed';
+          if (s.state === 'activating') return 'Starting…';
+          if (s.state === 'reloading') return 'Reloading…';
+          if (s.state === 'deactivating') return 'Stopping…';
+          if (!isUp(s)) return 'Stopped';
+          return ['Running', duration(s.startedAt), s.memory === null ? null : mb(s.memory), s.responding === false ? 'not responding' : null, s.blockingNow ? 'keeping awake' : null].filter(Boolean).join(' · ');
+        };
+        const bootLabel = (s: HostedService) => !s.job ? 'Start at boot' : s.bootTarget && s.bootTarget !== s.unit ? 'Run on schedule' : 'Run at boot';
+        const bootHint = (s: HostedService) => s.manageable ? null : s.unit.startsWith('homebase') || s.manual ? 'Homebase always starts at boot.' : s.scope === 'system' && !power.serviceManage ? 'Needs the updated admin setup.' : 'Managed outside Homebase.';
+        const row = (s: HostedService) => {
+          const up = isUp(s), url = serviceUrl(s), open = openId === s.id, det = `${uid}-${s.id}`, self = s.id === 'user:homebase.service';
+          const primary = url && s.state === 'active' && s.responding !== false ? <a href={url} target="_blank" rel="noreferrer" className="button small svc-primary" aria-label={`Open ${s.name}`}>Open <ArrowUpRight size={13} /></a>
+            : isStopped(s) && !s.job && !s.manual ? <button className="button small primary svc-primary" disabled={locked(s)} aria-label={`Start ${s.name}`} onClick={() => control(s, 'start')}><Play size={13} className={busy(s, 'start') ? 'spin' : ''} /> {busy(s, 'start') ? 'Starting…' : 'Start'}</button> : null;
+          return <li key={s.id} className={`svc ${open ? 'open' : ''}`}>
+            <div className="svc-row">
+              <button type="button" className="svc-main" aria-expanded={open} aria-controls={open ? det : undefined} onClick={() => setOpenId(open ? null : s.id)}>
+                <span className={`svc-dot ${tone(s)}`} aria-hidden="true" />
+                <span className="svc-text"><strong title={s.name}>{s.name}</strong><span className={tone(s) === 'bad' ? 'svc-fact bad' : 'svc-fact'}>{fact(s)}</span></span>
+              </button>
+              {primary}
+              <ChevronDown size={16} className="svc-chevron" aria-hidden="true" />
+            </div>
+            {open && <div className="svc-details" id={det}>
+              {s.missing && <p className="svc-warn"><AlertTriangle size={14} /> {s.missing.exec ? `Program missing: ${s.missing.exec}` : `Folder missing: ${s.missing.dir}`}</p>}
+              <dl className="svc-facts">
+                {s.job ? <>
+                  <div><dt>Schedule</dt><dd className="mono">{s.job.timer || 'None'}</dd></div>
+                  <div><dt>Last run</dt><dd>{rel(s.job.lastExit || s.job.lastStart)}{s.job.lastStart && s.job.lastExit && <> · {s.job.result === 'success' ? 'OK' : `failed (${s.job.result}${s.job.exitStatus ? `, exit ${s.job.exitStatus}` : ''})`}, {Math.max(0, Math.round((Date.parse(s.job.lastExit) - Date.parse(s.job.lastStart)) / 1000))}s</>}</dd></div>
+                </> : <>
+                  <div><dt>Address</dt><dd className="mono">{s.port ? `:${s.port}` : 'None'}{s.responding !== undefined && up && <span className={s.responding ? 'lime' : 'red'}> · {s.responding ? 'responding' : 'not responding'}</span>}</dd></div>
+                  <div><dt>Crash recovery</dt><dd>{s.restart === 'always' || s.restart === 'on-failure' ? 'Restarts automatically' : 'None'}</dd></div>
+                </>}
+                <div><dt>Unit</dt><dd className="mono">{s.unit} <span className="dim">· {s.scope === 'user' ? 'user' : 'system'}</span></dd></div>
+              </dl>
+              {!s.manual && <div className="svc-switches">
+                <label className="svc-switch"><span>{bootLabel(s)}{bootHint(s) && <small>{bootHint(s)}</small>}</span>
+                  <Switch aria-label={`${bootLabel(s)}: ${s.name}`} checked={s.bootEnabled} disabled={!token || !!pending || !s.manageable} onCheckedChange={on => setBoot(s, on)} /></label>
+                <label className="svc-switch"><span>Keep server awake while running{!power.installed && <small>Needs the admin setup.</small>}</span>
+                  <Switch aria-label={`Keep server awake while ${s.name} is running`} checked={s.preventSleep} disabled={disabled} onCheckedChange={checked => save({...power.config, services: {...power.config.services, [s.id]: checked}})} /></label>
+              </div>}
+              {!s.manual && <div className="svc-actions">
+                {s.job && isStopped(s) && <button className="button small" disabled={locked(s)} aria-label={`Run ${s.name} now`} onClick={() => control(s, 'start')}><Play size={13} className={busy(s, 'start') ? 'spin' : ''} /> Run now</button>}
+                {up && !s.job && <button className="button small" disabled={locked(s)} aria-label={`Restart ${s.name}`} onClick={() => control(s, 'restart')}><RefreshCw size={13} className={busy(s, 'restart') ? 'spin' : ''} /> Restart</button>}
+                {up && !self && <button className="button small" disabled={locked(s)} aria-label={`Stop ${s.name}`} onClick={() => control(s, 'stop')}><PowerIcon size={13} className={busy(s, 'stop') ? 'spin' : ''} /> Stop</button>}
+                {s.scope === 'system' && !power.serviceControl && <span className="control-hint">Start and stop need the updated admin setup.</span>}
+                {s.manageable && <button className="text-button svc-retire" disabled={!token || !!pending} aria-label={`Retire ${s.name}`} onClick={() => retire(s)}>Retire…</button>}
+              </div>}
+              {s.error && <p className="service-error">{s.error}</p>}
             </div>}
-            {!s.manual && <div className="service-controls">
-              {s.job && !up ? <button className="button small primary" disabled={locked} onClick={() => control(s, 'start')}><Play size={13} className={pending === s.id ? 'spin' : ''} /> {pending === s.id ? 'Starting…' : 'Run now'}</button>
-              : up ? <><button className="button small" disabled={locked} onClick={() => control(s, 'restart')}><RefreshCw size={13} className={pending === s.id ? 'spin' : ''} /> Restart</button>
-                  {s.id !== 'user:homebase.service' && <button className="button small danger-outline" disabled={locked} onClick={() => control(s, 'stop')}><PowerIcon size={13} /> Stop</button>}</>
-              : <button className="button small primary" disabled={locked} onClick={() => control(s, 'start')}><Play size={13} className={pending === s.id ? 'spin' : ''} /> {pending === s.id ? 'Starting…' : 'Start'}</button>}
-              {s.scope === 'system' && !power.serviceControl && <span className="control-hint">System service · needs updated admin setup</span>}
-              {s.manageable && <button className="text-button retire-button" disabled={!token || !!pending} onClick={() => retire(s)}><Archive size={13} /> Retire</button>}
-            </div>}
-            {s.missing && <p className="service-missing"><AlertTriangle size={13} /> {s.missing.exec ? `Program missing: ${s.missing.exec}` : `Folder missing: ${s.missing.dir}`}{s.manageable ? ' — consider retiring it.' : ''}</p>}
-            {!s.manual && <div className="service-policy"><div><strong>{s.job ? 'Schedule on' : 'Start at boot'}</strong><p>{!s.manageable && s.scope === 'system' && !power.serviceManage ? 'System service · needs updated admin setup to change.'
-              : s.id === 'user:homebase.service' ? 'Homebase always starts at boot.' : s.job ? `Runs on its timer${s.bootTarget ? ` (${s.bootTarget})` : ''} when on.` : 'Starts automatically after a reboot when on.'}</p></div>
-              <Switch aria-label={`${s.job ? 'Schedule' : 'Start at boot'}: ${s.name}`} checked={s.bootEnabled} disabled={!token || !!pending || !s.manageable} onCheckedChange={on => setBoot(s, on)} /></div>}
-            <div className="service-policy"><div><strong>Prevent sleep while running</strong><p>{s.preventSleep ? 'Keeps the server awake whenever this service is active.' : 'Allows sleep; the process resumes when the server wakes.'}</p></div>
-              <Switch aria-label={`Prevent sleep while ${s.name} is running`} checked={s.preventSleep} disabled={disabled || !!s.manual} onCheckedChange={checked => save({...power.config, services: {...power.config.services, [s.id]: checked}})} /></div>
-            <div className="service-recovery">{s.restart === 'always' || s.restart === 'on-failure' ? <Check size={13} /> : <Info size={13} />}
-              <span>{s.restart === 'always' || s.restart === 'on-failure' ? `Auto-recovers · restart ${s.restart.replaceAll('-', ' ')}` : 'No automatic crash recovery'}</span>
-              {s.blockingNow && <span className="blocking-label"><AlertTriangle size={12} /> Blocking sleep now</span>}</div>
-            {s.error && <p className="service-error">{s.error}</p>}
-          </article>;
-        })}</div>}
-      </Panel>
-      {!!power.retired?.length && <Panel title="Retired services" sub="Stopped, off at boot and out of systemd. Restore brings one back, stopped and off at boot.">
-        <div className="retired-list">{power.retired.map(r => <div className="retired-row" key={r.scope + r.id}>
-          <div><strong className="mono">{r.unit}</strong><span>{r.scope === 'user' ? 'User service' : 'System service'}{r.timer ? ` · with ${r.timer}` : ''} · retired {rel(r.retiredAt)}</span></div>
-          <button className="button small" disabled={!token || !!pending || (r.scope === 'system' && !power.serviceManage)} onClick={() => retiredDo(r, 'restore')}><RotateCcw size={13} /> Restore</button>
-          <button className="button small danger-outline" disabled={!token || !!pending || (r.scope === 'system' && !power.serviceManage)} onClick={() => retiredDo(r, 'purge')}><Trash2 size={13} /> Delete permanently</button>
-        </div>)}</div>
-      </Panel>}
-      <div className="power-explainer"><Info size={16} /><p>Turning off a service’s sleep block does not bypass your CPU, network, backup, GPU, SSH, or tmux safeguards. Suspend pauses running services in memory; they continue after wake. Boot-enabled services also return after a reboot.</p></div>
+          </li>;
+        };
+        const order = (a: HostedService, b: HostedService) => Number(isUp(b)) - Number(isUp(a));
+        const svcs = power.services.filter(s => !s.job).sort(order), jobs = power.services.filter(s => s.job);
+        return <Panel title="Apps & services" sub={`${power.services.filter(s => !s.job && isUp(s)).length} of ${svcs.length} running`} className="svc-panel">
+          <ul className="svc-list">{svcs.map(row)}</ul>
+          {!!jobs.length && <><h3 className="svc-group">Scheduled jobs</h3><ul className="svc-list">{jobs.map(row)}</ul></>}
+        </Panel>;
+      })()}
+      {!!power.retired?.length && <details className="panel svc-retired">
+        <summary><span>Retired services</span><span className="dim">{power.retired.length}</span><ChevronDown size={16} className="svc-chevron" aria-hidden="true" /></summary>
+        <p className="svc-retired-note">Moved out of systemd. Restore brings one back, stopped and off at boot.</p>
+        <ul className="svc-list">{power.retired.map(r => <li className="retired-row" key={r.scope + r.id}>
+          <div><strong className="mono">{r.unit}</strong><span>{r.scope === 'user' ? 'User' : 'System'}{r.timer ? ` · with ${r.timer}` : ''} · retired {rel(r.retiredAt)}</span></div>
+          <button className="button small" disabled={!token || !!pending || (r.scope === 'system' && !power.serviceManage)} aria-label={`Restore ${r.unit}`} onClick={() => retiredDo(r, 'restore')}><RotateCcw size={13} /> Restore</button>
+          <button className="button small icon-only danger-outline" disabled={!token || !!pending || (r.scope === 'system' && !power.serviceManage)} aria-label={`Delete ${r.unit} permanently`} title="Delete permanently" onClick={() => retiredDo(r, 'purge')}><Trash2 size={14} /></button>
+        </li>)}</ul>
+      </details>}
     </> : draft && <>
       <div className="sleep-schedule">
         <div className="schedule-ends">

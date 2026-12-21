@@ -55,13 +55,14 @@ export const useConfirm = () => React.useContext(CCtx);
 export function ConfirmProvider({children}: {children: React.ReactNode}) {
   const [opts, setOpts] = React.useState<ConfirmOpts | null>(null);
   const res = React.useRef<(v: boolean) => void>(() => {});
-  const ask = React.useCallback((o: ConfirmOpts) => new Promise<boolean>(r => { res.current = r; setOpts(o); }), []);
-  const close = (v: boolean) => { res.current(v); setOpts(null); };
+  const back = React.useRef<HTMLElement | null>(null);
+  const ask = React.useCallback((o: ConfirmOpts) => new Promise<boolean>(r => { back.current = document.activeElement as HTMLElement | null; res.current = r; setOpts(o); }), []);
+  const close = (v: boolean) => { res.current(v); setOpts(null); const el = back.current; back.current = null; if (el?.isConnected) setTimeout(() => el.focus(), 0); };
   return <CCtx.Provider value={ask}>{children}
-    <Dialog open={!!opts} onOpenChange={o => !o && close(false)}><DialogContent>
+    <Dialog open={!!opts} onOpenChange={o => !o && close(false)}><DialogContent onCloseAutoFocus={e => e.preventDefault()}>
       <DialogTitle>{opts?.title}</DialogTitle><DialogDescription asChild><div className="confirm-body">{opts?.body}</div></DialogDescription>
-      <div className="dialog-actions"><button className="button" onClick={() => close(false)}>Cancel</button>
-        <button className={`button ${opts?.destructive ? 'destructive' : 'primary'}`} autoFocus onClick={() => close(true)}>{opts?.confirm}</button></div>
+      <div className="dialog-actions"><button className="button" autoFocus={!!opts?.destructive} onClick={() => close(false)}>Cancel</button>
+        <button className={`button ${opts?.destructive ? 'destructive' : 'primary'}`} autoFocus={!opts?.destructive} onClick={() => close(true)}>{opts?.confirm}</button></div>
     </DialogContent></Dialog></CCtx.Provider>;
 }
 
