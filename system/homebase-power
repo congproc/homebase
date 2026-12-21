@@ -1,6 +1,6 @@
 #!/usr/bin/python3 -I
 """Root-owned bridge for Homebase sleep policy, service/desktop/machine control, SMART, power profiles, and disk cleanup."""
-import fcntl, json, os, pathlib, re, stat, subprocess, sys, tempfile, time
+import datetime, fcntl, json, os, pathlib, re, shutil, stat, subprocess, sys, tempfile, time
 
 CONFIG = pathlib.Path('/etc/homebase/power.json')
 DROPIN = pathlib.Path('/etc/systemd/system/server-night-sleep.timer.d/homebase.conf')
@@ -10,6 +10,10 @@ DEFAULT = {'enabled': True, 'sleepTime': '00:30', 'wakeTime': '05:00', 'blockSsh
 UNIT = re.compile(r'(user|system):([A-Za-z0-9][A-Za-z0-9_.-]*\.service)\Z')
 TIME = re.compile(r'(?:[01]\d|2[0-3]):[0-5]\d\Z')
 SYSTEM_UNITS = pathlib.Path('/etc/systemd/system')
+SERVICE_MANAGEMENT = 1
+RETIRED = pathlib.Path('/var/lib/homebase/retired-units')
+RETIRED_ID = re.compile(r'([A-Za-z0-9][A-Za-z0-9_.-]*\.service)-\d{8}T\d{6}\Z', re.ASCII)
+TIMER_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*\.timer\Z')
 SERVICE_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*\.service\Z')
 SERVICE_ACTIONS, DESKTOP_ACTIONS = ('start', 'stop', 'restart'), ('on', 'off')
 MACHINE_ACTIONS = {'reboot': 'reboot', 'poweroff': 'poweroff'}
@@ -147,6 +151,8 @@ def apply(config):
 
 
 def control_service(action, unit):
+    if action in ('enable', 'disable', 'retire', 'restore', 'purge', 'retired'):
+        return manage_service(action, unit)
     if action not in SERVICE_ACTIONS: raise ValueError('Unsupported service action')
     if not SERVICE_NAME.fullmatch(unit) or unit.startswith(('server-night-sleep', 'snap.')): raise ValueError('Invalid service name')
     path = SYSTEM_UNITS / unit
@@ -154,6 +160,160 @@ def control_service(action, unit):
     if os.geteuid() != 0: raise ValueError('Service control requires administrator privileges')
     r = subprocess.run(['/usr/bin/systemctl', action, '--', unit], text=True, capture_output=True, timeout=40)
     if r.returncode: raise ValueError(r.stderr.strip() or f'systemctl {action} failed')
+    return 0
+
+
+def hidden_units():
+    import pwd
+    hidden = ('homebase', 'server-night-sleep', 'snap.')
+    if not OWNER_FILE.exists(): return hidden
+    user, uid = owner()
+    path = os.environ.get('HOMEBASE_CONFIG')
+    if not path:
+        base = os.environ.get('XDG_CONFIG_HOME') or pathlib.Path(pwd.getpwuid(uid).pw_dir) / '.config'
+        path = str(pathlib.Path(base) / 'homebase/config.json')
+    # Read owner-controlled paths as the owner, never as root.
+    result = run(['/usr/sbin/runuser', '-u', user, '--', '/usr/bin/head', '-c', '1048576', '--', path], check=False)
+    if result.returncode: return hidden
+    try: config = json.loads(result.stdout)
+    except ValueError: return hidden
+    extra = config.get('hiddenUnits') if isinstance(config, dict) else None
+    return hidden + tuple(p for p in extra if isinstance(p, str)) if isinstance(extra, list) else hidden
+
+
+def check_unit(directory, name, hidden, pattern=SERVICE_NAME):
+    if not isinstance(name, str) or not pattern.fullmatch(name) or name.startswith(hidden):
+        raise ValueError('Invalid service or timer name')
+    path = directory / name
+    if path.is_symlink() or not path.is_file(): raise ValueError('Only custom system units can be managed')
+
+
+def service_command(*args):
+    r = systemctl('system', *args)
+    if r.returncode: raise ValueError(r.stderr.strip() or f'systemctl {args[0]} failed')
+    return r.stdout.strip()
+
+
+def unit_files(data):
+    names = [data['unit']]
+    if data['timer']: names.append(data['timer'])
+    if data['dropIn']: names.append(data['unit'] + '.d')
+    return names
+
+
+def move_units(src, dst, data):
+    names = unit_files(data)
+    for name in names:
+        if os.path.lexists(dst / name): raise ValueError(name + ' already exists')
+    moved = []
+    try:
+        for name in names:
+            (src / name).rename(dst / name)
+            moved.append(name)
+        service_command('daemon-reload')
+    except Exception:
+        for name in reversed(moved): (dst / name).rename(src / name)
+        if len(moved) == len(names): systemctl('system', 'daemon-reload')
+        raise
+
+
+def retire_service(unit, timer, boot):
+    drop = SYSTEM_UNITS / (unit + '.d')
+    if drop.is_symlink() or (drop.exists() and not drop.is_dir()): raise ValueError('Invalid service drop-in')
+    now = datetime.datetime.now(datetime.timezone.utc)
+    enabled = systemctl('system', 'is-enabled', '--', boot).stdout.strip() in ('enabled', 'enabled-runtime')
+    data = dict(scope='system', unit=unit, timer=timer, dropIn=drop.is_dir(), wasEnabled=enabled,
+                retiredAt=now.isoformat(timespec='milliseconds').replace('+00:00', 'Z'))
+    RETIRED.mkdir(mode=0o700, parents=True, exist_ok=True)
+    RETIRED.chmod(0o700)
+    folder = RETIRED / (unit + now.strftime('-%Y%m%dT%H%M%S'))
+    if os.path.lexists(folder): raise ValueError('Retired service already exists')
+    folder.mkdir(mode=0o700)
+    manifest = folder / 'manifest.json'
+    try:
+        manifest.write_text(json.dumps(data) + '\n')
+        if timer: service_command('disable', '--now', '--', timer)
+        service_command('disable', '--now', '--', unit)
+        move_units(SYSTEM_UNITS, folder, data)
+    except Exception:
+        # Keep the manifest and any files left behind if rollback itself failed.
+        if not any(os.path.lexists(folder / name) for name in unit_files(data)):
+            manifest.unlink(missing_ok=True)
+            folder.rmdir()
+        raise
+    try: systemctl('system', 'reset-failed', '--', unit)
+    except (OSError, subprocess.TimeoutExpired): pass
+
+
+def retired_entry(key, hidden):
+    match = RETIRED_ID.fullmatch(key)
+    if not match: raise ValueError('Invalid retired id')
+    folder = RETIRED / key
+    if folder.is_symlink() or not folder.is_dir() or folder.resolve().parent != RETIRED.resolve():
+        raise ValueError('Invalid retired folder')
+    path = folder / 'manifest.json'
+    if path.is_symlink() or not path.is_file(): raise ValueError('Missing retired manifest')
+    data = json.loads(path.read_text())
+    if (not isinstance(data, dict) or data.get('scope') != 'system' or data.get('unit') != match[1]
+            or 'timer' not in data or type(data.get('dropIn')) is not bool or type(data.get('wasEnabled')) is not bool
+            or not isinstance(data.get('retiredAt'), str)):
+        raise ValueError('Invalid retired manifest')
+    when = datetime.datetime.fromisoformat(data['retiredAt'].replace('Z', '+00:00'))
+    if when.tzinfo is None: raise ValueError('Invalid retirement time')
+    check_unit(folder, data['unit'], hidden)
+    if data['timer'] is not None: check_unit(folder, data['timer'], hidden, TIMER_NAME)
+    drop = folder / (data['unit'] + '.d')
+    if data['dropIn'] and (drop.is_symlink() or not drop.is_dir()): raise ValueError('Invalid retired drop-in')
+    if {p.name for p in folder.iterdir()} != {'manifest.json', *unit_files(data)}:
+        raise ValueError('Unexpected files in retired folder')
+    return folder, data, when
+
+
+def list_retired(hidden):
+    entries = []
+    if RETIRED.is_dir():
+        for folder in RETIRED.iterdir():
+            try: _, data, when = retired_entry(folder.name, hidden)
+            except (ValueError, OSError): continue
+            entry = {k: data[k] for k in ('scope', 'unit', 'timer', 'retiredAt', 'wasEnabled')}
+            entries.append((when, dict(id=folder.name, **entry)))
+    return [entry for _, entry in sorted(entries, key=lambda item: item[0], reverse=True)]
+
+
+def manage_service(action, arg):
+    if os.geteuid() != 0: raise ValueError('Service control requires administrator privileges')
+    if action in ('restore', 'purge') and not RETIRED_ID.fullmatch(arg): raise ValueError('Invalid retired id')
+    if action == 'retired' and arg != '-': raise ValueError('Expected service retired -')
+    # Serialize helper invocations across collision checks, moves and reloads.
+    fd = os.open(SYSTEM_UNITS, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        if RETIRED.is_symlink() or (RETIRED.exists() and (not RETIRED.is_dir() or RETIRED.stat().st_uid != os.getuid())):
+            raise ValueError('Invalid retired root')
+        hidden = hidden_units()
+        if action == 'retired':
+            print(json.dumps(list_retired(hidden)))
+        elif action in ('restore', 'purge'):
+            folder, data, _ = retired_entry(arg, hidden)
+            if action == 'purge':
+                shutil.rmtree(folder)
+            else:
+                move_units(folder, SYSTEM_UNITS, data)
+                (folder / 'manifest.json').unlink()
+                folder.rmdir()
+        else:
+            check_unit(SYSTEM_UNITS, arg, hidden)
+            oneshot = service_command('show', '-p', 'Type', '--value', '--', arg) == 'oneshot'
+            timer = None
+            if oneshot or action == 'retire':
+                triggers = service_command('show', '-p', 'TriggeredBy', '--value', '--', arg)
+                timer = next((t for t in triggers.split() if t.endswith('.timer')), None)
+                if timer: check_unit(SYSTEM_UNITS, timer, hidden, TIMER_NAME)
+            boot = timer if oneshot and timer else arg
+            if action == 'retire': retire_service(arg, timer, boot)
+            else: service_command(action, '--', boot)
+    finally:
+        os.close(fd)
     return 0
 
 

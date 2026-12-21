@@ -1,5 +1,6 @@
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -131,6 +132,223 @@ class ServiceControlTest(unittest.TestCase):
     def test_requires_root(self):
         with patch.object(power.os,'geteuid',return_value=1000),self.assertRaises(ValueError):
             power.control_service('start','ollama.service')
+
+
+class ServiceManagementTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = pathlib.Path(tmp.name)
+        self.units, self.retired = root/'units', root/'retired'
+        self.units.mkdir()
+        (self.units/'a.service').write_text('service')
+        self.calls, self.failure = [], None
+        self.props = {'Type': 'simple', 'TriggeredBy': ''}
+        for p in (patch.object(power, 'SYSTEM_UNITS', self.units), patch.object(power, 'RETIRED', self.retired),
+                  patch.object(power, 'OWNER_FILE', root/'owner'), patch.object(power.os, 'geteuid', return_value=0),
+                  patch.object(power.subprocess, 'run', side_effect=self.systemctl)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def systemctl(self, args, **kwargs):
+        self.assertEqual(args[0], '/usr/bin/systemctl')
+        self.assertFalse(kwargs.get('shell'))
+        self.calls.append(args[1:])
+        if args[1] == self.failure: return SimpleNamespace(returncode=1, stdout='', stderr='boom')
+        out = ''
+        if args[1] == 'show':
+            self.assertEqual(args[2:], ['-p', args[3], '--value', '--', args[-1]])
+            out = self.props[args[3]]
+        if args[1] == 'is-enabled': out = 'enabled' if args[-1] == 'job.timer' else 'static'
+        return SimpleNamespace(returncode=0, stdout=out + '\n', stderr='')
+
+    def cli(self, verb, arg):
+        with patch.object(power.sys, 'argv', ['homebase-power', 'service', verb, arg]), \
+             patch.object(power.sys, 'stdout', new_callable=io.StringIO) as out:
+            self.assertEqual(power.main(), 0)
+            return out.getvalue()
+
+    def timer(self):
+        self.props.update(Type='oneshot', TriggeredBy='a.path job.timer')
+        (self.units/'job.timer').write_text('timer')
+
+    def retire(self):
+        self.cli('retire', 'a.service')
+        return next(self.retired.iterdir())
+
+    def test_marker_present(self):
+        self.assertIn('SERVICE_MANAGEMENT = 1', pathlib.Path(power.__file__).read_text().splitlines())
+
+    def test_enable_targets_timer_for_oneshot(self):
+        self.timer()
+        for verb in ('enable', 'disable'):
+            self.cli(verb, 'a.service')
+            self.assertEqual(self.calls[-1], [verb, '--', 'job.timer'])
+        self.props['Type'] = 'simple'
+        self.cli('enable', 'a.service')
+        self.assertEqual(self.calls[-1], ['enable', '--', 'a.service'])
+        self.assertFalse(any('--now' in args for args in self.calls))
+
+    def test_retire_moves_service_timer_and_dropin(self):
+        self.timer()
+        drop = self.units/'a.service.d'
+        drop.mkdir()
+        for name in ('x.conf', 'x.conf.bak'): (drop/name).write_bytes(b'\x00\xff')
+        folder = self.retire()
+        self.assertRegex(folder.name, r'^a\.service-\d{8}T\d{6}$')
+        self.assertEqual(self.retired.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(list(self.units.iterdir()), [])
+        self.assertEqual((folder/'a.service').read_text(), 'service')
+        self.assertEqual((folder/'job.timer').read_text(), 'timer')
+        manifest = json.loads((folder/'manifest.json').read_text())
+        self.assertRegex(manifest['retiredAt'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d')
+        self.assertEqual(manifest, dict(scope='system', unit='a.service', timer='job.timer', dropIn=True,
+                                        wasEnabled=True, retiredAt=manifest['retiredAt']))
+        for name in ('a.service', 'job.timer'):
+            self.assertIn(['disable', '--now', '--', name], self.calls)
+        self.assertEqual(self.calls[-2:], [['daemon-reload'], ['reset-failed', '--', 'a.service']])
+        self.calls.clear()
+        self.cli('restore', folder.name)
+        self.assertEqual(self.calls, [['daemon-reload']])
+        self.assertFalse(folder.exists())
+        self.assertEqual((self.units/'a.service').read_text(), 'service')
+        self.assertEqual((self.units/'job.timer').read_text(), 'timer')
+        for name in ('x.conf', 'x.conf.bak'): self.assertEqual((drop/name).read_bytes(), b'\x00\xff')
+
+    def test_restore_refuses_collision(self):
+        self.timer()
+        folder = self.retire()
+        for name in ('a.service', 'job.timer'):
+            path = self.units/name
+            path.write_text('new')
+            with self.assertRaisesRegex(ValueError, 'already exists'): self.cli('restore', folder.name)
+            self.assertEqual(path.read_text(), 'new')
+            self.assertTrue((folder/'a.service').is_file() and (folder/'job.timer').is_file())
+            path.unlink()
+        (self.units/'a.service').symlink_to('missing')
+        with self.assertRaises(ValueError): self.cli('restore', folder.name)
+
+    def test_rejects_bad_retired_ids(self):
+        folder = self.retire()
+        link = self.retired/'a.service-20000101T000000'
+        link.symlink_to(folder)
+        for verb in ('restore', 'purge'):
+            for arg in ('../x', 'a.service', 'a.service-2026', link.name):
+                with self.subTest(verb=verb, arg=arg), self.assertRaises(ValueError): self.cli(verb, arg)
+        self.assertTrue((folder/'a.service').is_file())
+        self.assertTrue(link.is_symlink())
+
+    def test_refuses_unsafe_units_and_timers(self):
+        for name in ('homebase-api.service', 'server-night-sleep.service', 'snap.foo.service', 'a@b.service', '-a.service'):
+            (self.units/name).touch()
+        (self.units/'link.service').symlink_to('a.service')
+        for verb in ('enable', 'disable', 'retire'):
+            for name in ('homebase-api.service', 'server-night-sleep.service', 'snap.foo.service', 'a@b.service',
+                         '-a.service', 'missing.service', 'link.service', '../a.service'):
+                with self.subTest(verb=verb, name=name), self.assertRaises(ValueError): self.cli(verb, name)
+        self.assertEqual(self.calls, [])
+        self.props.update(Type='oneshot', TriggeredBy='link.timer')
+        (self.units/'link.timer').symlink_to('a.service')
+        for verb in ('enable', 'disable', 'retire'):
+            with self.assertRaises(ValueError): self.cli(verb, 'a.service')
+        self.assertTrue(all(c[0] == 'show' for c in self.calls))
+
+    def test_requires_root_for_new_verbs(self):
+        with patch.object(power.os, 'geteuid', return_value=1000):
+            for verb in ('enable', 'disable', 'retire', 'restore', 'purge', 'retired'):
+                arg = '-' if verb == 'retired' else 'a.service-20261221T000000' if verb in ('restore', 'purge') else 'a.service'
+                with self.subTest(verb=verb), self.assertRaisesRegex(ValueError, 'administrator'): self.cli(verb, arg)
+        self.assertEqual(self.calls, [])
+        self.assertFalse(self.retired.exists())
+
+    def test_refuses_hidden_prefixes_from_owner_config(self):
+        power.OWNER_FILE.write_text('alice')
+        config = SimpleNamespace(returncode=0, stdout='{"hiddenUnits":["a."]}')
+        with patch.object(power, 'owner', return_value=('alice', 1000)), \
+             patch.dict(os.environ, HOMEBASE_CONFIG='/home/alice/config.json', XDG_CONFIG_HOME='/home/alice'), \
+             patch.object(power, 'run', return_value=config) as read:
+            with self.assertRaisesRegex(ValueError, 'Invalid service'): self.cli('retire', 'a.service')
+        self.assertEqual(read.call_args.args[0][:4], ['/usr/sbin/runuser', '-u', 'alice', '--'])
+        self.assertEqual(read.call_args.args[0][-1], '/home/alice/config.json')
+        self.assertEqual(self.calls, [])
+
+    def test_refuses_symlink_root_dropin_and_manifest(self):
+        self.retired.symlink_to(self.units)
+        with self.assertRaises(ValueError): self.retire()
+        self.retired.unlink()
+        drop = self.units/'a.service.d'
+        drop.symlink_to(self.units)
+        with self.assertRaises(ValueError): self.retire()
+        drop.unlink()
+        folder = self.retire()
+        path = folder/'manifest.json'
+        path.rename(self.units/'saved')
+        path.symlink_to(self.units/'saved')
+        with self.assertRaises(ValueError): self.cli('purge', folder.name)
+        with self.assertRaises(ValueError): self.cli('restore', folder.name)
+        self.assertTrue((folder/'a.service').is_file())
+
+    def test_lists_newest_first(self):
+        folder = self.retire()
+        older = self.retired/'b.service-20000101T000000'
+        older.mkdir()
+        (older/'b.service').touch()
+        data = json.loads((folder/'manifest.json').read_text())
+        data.update(unit='b.service', retiredAt='2000-01-01T00:00:00.000Z')
+        (older/'manifest.json').write_text(json.dumps(data))
+        entries = json.loads(self.cli('retired', '-'))
+        self.assertEqual([entry['id'] for entry in entries], [folder.name, older.name])
+
+    def test_list_and_purge_service_only(self):
+        self.assertEqual(json.loads(self.cli('retired', '-')), [])
+        with self.assertRaises(ValueError): self.cli('retired', 'a.service')
+        folder = self.retire()
+        (self.retired/'b.service-20000101T000000').mkdir()
+        manifest = json.loads((folder/'manifest.json').read_text())
+        self.assertFalse(manifest.pop('dropIn'))
+        self.assertIsNone(manifest['timer'])
+        self.assertFalse(manifest['wasEnabled'])
+        self.assertEqual(json.loads(self.cli('retired', '-')), [dict(manifest, id=folder.name)])
+        self.cli('purge', folder.name)
+        self.assertFalse(folder.exists())
+        self.assertEqual(json.loads(self.cli('retired', '-')), [])
+
+    def test_refuses_tampered_manifest(self):
+        folder = self.retire()
+        path = folder/'manifest.json'
+        data = json.loads(path.read_text())
+        for changes in (dict(unit='other.service'), dict(timer='../bad.timer'), dict(scope='user')):
+            path.write_text(json.dumps({**data, **changes}))
+            for verb in ('restore', 'purge'):
+                with self.assertRaises(ValueError): self.cli(verb, folder.name)
+            self.assertEqual(json.loads(self.cli('retired', '-')), [])
+
+    def test_failed_disable_or_reload_rolls_back(self):
+        self.timer()
+        for self.failure in ('disable', 'daemon-reload'):
+            with self.assertRaisesRegex(ValueError, 'boom'): self.retire()
+            self.assertEqual((self.units/'a.service').read_text(), 'service')
+            self.assertEqual((self.units/'job.timer').read_text(), 'timer')
+            self.assertFalse(self.retired.exists() and list(self.retired.iterdir()))
+        self.failure = 'reset-failed'
+        folder = self.retire()
+        self.failure = 'daemon-reload'
+        with self.assertRaisesRegex(ValueError, 'boom'): self.cli('restore', folder.name)
+        self.assertEqual(list(self.units.iterdir()), [])
+        self.assertEqual((folder/'a.service').read_text(), 'service')
+        self.assertEqual((folder/'job.timer').read_text(), 'timer')
+
+    def test_partial_move_rolls_back(self):
+        self.timer()
+        rename = pathlib.Path.rename
+        def fail_timer(path, target):
+            if path.name == 'job.timer': raise OSError('move failed')
+            return rename(path, target)
+        with patch.object(pathlib.Path, 'rename', fail_timer), self.assertRaisesRegex(OSError, 'move failed'):
+            self.retire()
+        self.assertEqual((self.units/'a.service').read_text(), 'service')
+        self.assertEqual((self.units/'job.timer').read_text(), 'timer')
+        self.assertEqual(list(self.retired.iterdir()), [])
 
 
 class LockAndNameHardeningTest(unittest.TestCase):

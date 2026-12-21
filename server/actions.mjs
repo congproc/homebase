@@ -3,6 +3,7 @@ import {execFile} from 'node:child_process';
 import {readFile} from 'node:fs/promises';
 import os from 'node:os';
 import {getPowerState} from './services.mjs';
+import {manageService, MANAGE_ACTIONS} from './service-manage.mjs';
 import {config} from './config.mjs';
 import {agentBinary, agentByName, locateTools} from './agents.mjs';
 
@@ -20,9 +21,10 @@ export async function tmuxNew(name, command) {
 export const tmuxKill = name => exec('tmux', ['kill-session', '-t', `=${name}`]);
 
 export async function serviceAction(id, action) {
-  if (!['start', 'stop', 'restart'].includes(action)) throw Error('Unsupported service action');
-  const service = (await getPowerState(true)).services.find(s => s.id === id);
+  if (!['start', 'stop', 'restart', ...MANAGE_ACTIONS].includes(action)) throw Error('Unsupported service action');
+  const state = await getPowerState(true), service = state.services.find(s => s.id === id);
   if (!service) throw Error('Unknown hosted service');
+  if (MANAGE_ACTIONS.includes(action)) { const out = await manageService(service, action, {serviceManage: state.serviceManage}); await getPowerState(true); return out; }
   if (service.manual) throw Error('This service is not managed by systemd');
   if (id === SELF && action === 'stop') throw Error('Stopping Homebase would shut down this dashboard. Use restart instead.');
   let result;

@@ -1,5 +1,5 @@
 import {useCallback, useEffect, useState} from 'react';
-import {AlertTriangle, ArrowUpRight, Check, Clock, Globe, Info, Monitor, MonitorOff, Moon, Play, Power as PowerIcon, RefreshCw, ShieldCheck, Sun} from 'lucide-react';
+import {AlertTriangle, Archive, ArrowUpRight, Check, Clock, Globe, Info, Monitor, MonitorOff, Moon, Play, Power as PowerIcon, RefreshCw, RotateCcw, ShieldCheck, Sun, Trash2} from 'lucide-react';
 import {toast} from 'sonner';
 import {Switch, useConfirm} from './components/ui';
 import {PowerSetupNotice} from './components/PowerSetup';
@@ -7,8 +7,9 @@ import {Empty, Panel, Pill, Skeleton} from './components/panels';
 import {apiPost, getCached, setCached, usePolled} from './lib/format';
 
 type Config = {enabled: boolean; sleepTime: string; wakeTime: string; blockSsh: boolean; blockTmux: boolean; services: Record<string, boolean>};
-type HostedService = {id: string; remoteUrl?: string; unit: string; name: string; description: string; scope: string; state: string; subState: string; pid: number | null; memory: number | null; cpuSeconds: number | null; startedAt: string | null; bootEnabled: boolean; restart: string; type: string; preventSleep: boolean; blockingNow: boolean; url?: string; port?: number; manual?: boolean; error?: string; responding?: boolean; endpointStatus?: number; job?: {timer: string | null; next: string | null; lastStart: string | null; lastExit: string | null; result: string | null; exitStatus: number}};
-type Power = {setupCommand: string; installed: boolean; serviceControl?: boolean; config: Config; configError?: string; timezone: string; timerState: string; nextAttempt: string | null; lastAttempt: string | null; lastOutcome: string; lastReasons: string[]; services: HostedService[]; error?: string};
+type HostedService = {id: string; remoteUrl?: string; unit: string; name: string; description: string; scope: string; state: string; subState: string; pid: number | null; memory: number | null; cpuSeconds: number | null; startedAt: string | null; bootEnabled: boolean; restart: string; type: string; preventSleep: boolean; blockingNow: boolean; url?: string; port?: number; manual?: boolean; error?: string; responding?: boolean; endpointStatus?: number; bootTarget?: string; manageable?: boolean; missing?: {exec?: string; dir?: string}; job?: {timer: string | null; next: string | null; lastStart: string | null; lastExit: string | null; result: string | null; exitStatus: number}};
+type RetiredUnit = {id: string; scope: 'user' | 'system'; unit: string; timer: string | null; retiredAt: string; wasEnabled: boolean};
+type Power = {setupCommand: string; installed: boolean; serviceControl?: boolean; serviceManage?: boolean; retired?: RetiredUnit[]; config: Config; configError?: string; timezone: string; timerState: string; nextAttempt: string | null; lastAttempt: string | null; lastOutcome: string; lastReasons: string[]; services: HostedService[]; error?: string};
 type Desktop = {installed: boolean; manager: string | null; running: boolean; state: string; bootDefault: string; bootsToDesktop: boolean; sessions: {user: string; type: string; active: boolean}[]; memory: number | null; control: boolean; setupCommand: string};
 
 const fmtMin = (m: number) => m < 1 ? '<1m' : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 1440)}d ${Math.floor((m % 1440) / 60)}h`;
@@ -99,6 +100,23 @@ export default function PowerPanel({mode, token}: {mode: 'services' | 'settings'
       if (s.job) [3000, 8000, 20000].forEach(ms => setTimeout(refresh, ms));
     } catch (e) { toast.error((e as Error).message, {duration: 10000}); } finally { setPending(null); }
   };
+  const post = async (key: string, body: Record<string, unknown>, fallback: string) => {
+    if (!token) return;
+    setPending(key);
+    try { const r = await apiPost<{output?: string}>('/api/action', token, body); toast.success(r.output || fallback); await refresh(); }
+    catch (e) { toast.error((e as Error).message, {duration: 10000}); } finally { setPending(null); }
+  };
+  const setBoot = (s: HostedService, on: boolean) => post(s.id, {kind: 'service', id: s.id, action: on ? 'enable' : 'disable'}, `${s.name}: updated`);
+  const retire = async (s: HostedService) => {
+    const timer = s.bootTarget && s.bootTarget !== s.unit ? s.bootTarget : s.job?.timer;
+    if (!(await ask({title: `Retire ${s.name}?`, confirm: 'Retire service', destructive: true,
+      body: `${s.unit}${timer ? ` and ${timer}` : ''} will be stopped, turned off at boot, and moved to Retired services with any override files. Nothing is deleted — you can restore it later.`}))) return;
+    await post(s.id, {kind: 'service', id: s.id, action: 'retire'}, `${s.name}: retired`);
+  };
+  const retiredDo = async (r: RetiredUnit, action: 'restore' | 'purge') => {
+    if (action === 'purge' && !(await ask({title: `Delete ${r.unit} permanently?`, confirm: 'Delete permanently', destructive: true, body: `The retired unit files for ${r.unit} will be removed. This can't be undone.`}))) return;
+    await post(r.id, {kind: 'retired', id: r.id, scope: r.scope, action}, action === 'restore' ? 'Service restored' : 'Deleted');
+  };
   const disabled = saving || !token || !power?.installed;
   if (!power) return error ? <div className="error-banner">{error}</div> : <div className="power-view"><div className="power-summary">{[0, 1, 2].map(i => <div key={i}><Skeleton h={44} /></div>)}</div><Skeleton h={260} /></div>;
   const serviceUrl = (s: HostedService) => !window.location.hostname.endsWith('.ts.net') ? s.url : s.id === 'user:homebase.service' ? window.location.origin : s.remoteUrl?.replaceAll('{hostname}', window.location.hostname);
@@ -144,7 +162,12 @@ export default function PowerPanel({mode, token}: {mode: 'services' | 'settings'
                   {s.id !== 'user:homebase.service' && <button className="button small danger-outline" disabled={locked} onClick={() => control(s, 'stop')}><PowerIcon size={13} /> Stop</button>}</>
               : <button className="button small primary" disabled={locked} onClick={() => control(s, 'start')}><Play size={13} className={pending === s.id ? 'spin' : ''} /> {pending === s.id ? 'Starting…' : 'Start'}</button>}
               {s.scope === 'system' && !power.serviceControl && <span className="control-hint">System service · needs updated admin setup</span>}
+              {s.manageable && <button className="text-button retire-button" disabled={!token || !!pending} onClick={() => retire(s)}><Archive size={13} /> Retire</button>}
             </div>}
+            {s.missing && <p className="service-missing"><AlertTriangle size={13} /> {s.missing.exec ? `Program missing: ${s.missing.exec}` : `Folder missing: ${s.missing.dir}`}{s.manageable ? ' — consider retiring it.' : ''}</p>}
+            {!s.manual && <div className="service-policy"><div><strong>{s.job ? 'Schedule on' : 'Start at boot'}</strong><p>{!s.manageable && s.scope === 'system' && !power.serviceManage ? 'System service · needs updated admin setup to change.'
+              : s.id === 'user:homebase.service' ? 'Homebase always starts at boot.' : s.job ? `Runs on its timer${s.bootTarget ? ` (${s.bootTarget})` : ''} when on.` : 'Starts automatically after a reboot when on.'}</p></div>
+              <Switch aria-label={`${s.job ? 'Schedule' : 'Start at boot'}: ${s.name}`} checked={s.bootEnabled} disabled={!token || !!pending || !s.manageable} onCheckedChange={on => setBoot(s, on)} /></div>}
             <div className="service-policy"><div><strong>Prevent sleep while running</strong><p>{s.preventSleep ? 'Keeps the server awake whenever this service is active.' : 'Allows sleep; the process resumes when the server wakes.'}</p></div>
               <Switch aria-label={`Prevent sleep while ${s.name} is running`} checked={s.preventSleep} disabled={disabled || !!s.manual} onCheckedChange={checked => save({...power.config, services: {...power.config.services, [s.id]: checked}})} /></div>
             <div className="service-recovery">{s.restart === 'always' || s.restart === 'on-failure' ? <Check size={13} /> : <Info size={13} />}
@@ -154,6 +177,13 @@ export default function PowerPanel({mode, token}: {mode: 'services' | 'settings'
           </article>;
         })}</div>}
       </Panel>
+      {!!power.retired?.length && <Panel title="Retired services" sub="Stopped, off at boot and out of systemd. Restore brings one back, stopped and off at boot.">
+        <div className="retired-list">{power.retired.map(r => <div className="retired-row" key={r.scope + r.id}>
+          <div><strong className="mono">{r.unit}</strong><span>{r.scope === 'user' ? 'User service' : 'System service'}{r.timer ? ` · with ${r.timer}` : ''} · retired {rel(r.retiredAt)}</span></div>
+          <button className="button small" disabled={!token || !!pending || (r.scope === 'system' && !power.serviceManage)} onClick={() => retiredDo(r, 'restore')}><RotateCcw size={13} /> Restore</button>
+          <button className="button small danger-outline" disabled={!token || !!pending || (r.scope === 'system' && !power.serviceManage)} onClick={() => retiredDo(r, 'purge')}><Trash2 size={13} /> Delete permanently</button>
+        </div>)}</div>
+      </Panel>}
       <div className="power-explainer"><Info size={16} /><p>Turning off a service’s sleep block does not bypass your CPU, network, backup, GPU, SSH, or tmux safeguards. Suspend pauses running services in memory; they continue after wake. Boot-enabled services also return after a reboot.</p></div>
     </> : draft && <>
       <div className="sleep-schedule">

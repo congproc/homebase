@@ -13,6 +13,7 @@ import {prepareServeSocket, listenServeSocket} from './serve-socket.mjs';
 import {createSetup} from './setup.mjs';
 import {createSettings} from './settings.mjs';
 import {getPowerState, savePowerSettings} from './services.mjs';
+import {retiredAction} from './service-manage.mjs';
 import {getTraffic, updateControl} from './traffic.mjs';
 import {checkAlerts, getAlerts, unreadAlerts, updateAlerts} from './alerts.mjs';
 import {readGpus} from './gpu.mjs';
@@ -253,6 +254,11 @@ async function handlePost(pathname, p) {
   if (pathname === '/api/power') { const pw = await savePowerSettings(p); record('Sleep settings updated'); return pw; }
   const {kind, id, action, pid} = p;
   if (kind === 'desktop') { if (!['on', 'off'].includes(action)) throw Error('Unsupported action'); const out = await desktopAction(action); record(`desktop: turned ${action}`); return out; }
+  if (kind === 'retired') {
+    if (typeof id !== 'string' || !['user', 'system'].includes(p.scope)) throw Error('Unsupported action');
+    const out = await retiredAction(id, p.scope, action, {serviceManage: (await getPowerState(true)).serviceManage});
+    record(`retired service: ${action} ${id} (${p.scope})`); await getPowerState(true); return out;
+  }
   if (!snapshot) await collect();
   if (kind === 'service' || kind === 'agent') {
     let out;
