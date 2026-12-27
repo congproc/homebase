@@ -85,7 +85,7 @@ function TopbarClock() {
     document.addEventListener('visibilitychange', sync);
     return () => { clearInterval(id); document.removeEventListener('visibilitychange', sync); };
   }, []);
-  return <span className="mono hide-sm">{text}</span>;
+  return <span className="mono hide-md topbar-clock">{text}</span>;
 }
 
 function ConnectionBadge({d, error}: {d: Status | null; error: string}) {
@@ -310,13 +310,13 @@ function Home() {
     <main className="main">
       <header className="topbar">
         <div><SidebarTrigger /><span className="topbar-logo brand-symbol" aria-hidden="true"><LogoMark level={h.level} size={15} /></span>
-          <span className="breadcrumb"><span className="hide-sm">{d?.hostname || 'Workspace'}</span><ChevronRight size={13} className="hide-sm" /><strong>{page}</strong></span></div>
+          <span className="breadcrumb"><span className="hide-md">{d?.hostname || 'Workspace'}</span><ChevronRight size={13} className="hide-md" /><strong>{page}</strong></span></div>
         <div className="topbar-right">
           <a className="button small" href="/fleet" title="All your machines">Fleet</a>
           {d?.updateAvailable && <button className="button small primary topbar-update" onClick={() => { setPage('Host'); setUpdateReq(n => n + 1); }} title="A newer Homebase is available"><Download size={13} /><span className="hide-sm">Update</span></button>}
           <button className="topbar-search" onClick={() => setPalette(true)} aria-label="Open command palette"><Search size={14} /><span>Search</span><kbd>Ctrl K</kbd></button>
           <ConnectionBadge d={d} error={error} />
-          <span className="topbar-divider hide-sm" /><TopbarClock />
+          <span className="topbar-divider hide-md" /><TopbarClock />
         </div>
       </header>
       <div className="content" key={page}>
@@ -346,7 +346,7 @@ function Home() {
           onConfirm={async (c, act) => { if (await ask({title: `${act === 'stop' ? 'Stop' : 'Restart'} ${c.Names}?`, body: `This interrupts whatever is running in the container. ${act === 'stop' ? 'It stays stopped until you start it again.' : 'It should be back within a few seconds.'}`, confirm: act === 'stop' ? 'Stop container' : 'Restart container', destructive: act === 'stop'})) action('docker', c.ID, act, c.Names); }} />
           : <PowerPanel mode="services" token={liveToken} refreshTick={refreshTick} />)}</Suspense>}
         {page === 'AI & terminals' && <>{has('ai') && <Suspense fallback={pageFallback}><AiLimitsPanel now={now} refreshTick={refreshTick} /></Suspense>}{has('ai') && <AiPanel d={d} detailed busy={busy || !liveToken} pending={pending} onAgent={agentAction} />}{has('ai') && !!d?.models.length && <ModelsPanel d={d} />}{has('tmux') && <TmuxPanel d={d} now={now} busy={busy || !liveToken} pending={pending} onOpen={n => action('tmux', n, 'capture')} onCreate={() => setCreating(true)} onKill={killSession} />}</>}
-        {page === 'Power' && <Suspense fallback={pageFallback}>{tab === 'usage' && <EnergyPanel live={d?.energy} token={liveToken} />}{tab === 'save' && <><PowerProfilePanel token={liveToken} now={now} /><AdvisorPanel go={setPage} /></>}{tab === 'sleep' && <PowerPanel mode="settings" token={liveToken} />}</Suspense>}
+        {page === 'Power' && <Suspense fallback={pageFallback}>{tab === 'usage' && <EnergyPanel live={d?.energy} token={liveToken} />}{tab === 'save' && <><PowerProfilePanel token={liveToken} now={now} /><AdvisorPanel go={setPage} /></>}{tab === 'sleep' && <PowerPanel mode="settings" token={liveToken} hostname={d?.hostname} user={d?.user} />}</Suspense>}
         {page === 'Host' && <><Suspense fallback={pageFallback}><SetupPanel token={liveToken} user={d?.user} /><UpdatePanel token={liveToken} user={d?.user} now={now} autoStart={updateReq} /><SettingsPanel token={liveToken} /><OfflineCachePanel /></Suspense><HostDetails d={d} uptime={uptime} /><Suspense fallback={null}><FeaturesPanel features={d?.features} /></Suspense></>}
         <footer className="page-footer"><span><span className="tiny-dot" /> {error ? 'Readings may be stale' : 'Direct from your machine. No cloud required.'}</span>
           <span className="hide-sm">Press <kbd>1</kbd>–<kbd>{pages.length}</kbd> to switch pages · <kbd>R</kbd> to refresh</span></footer>

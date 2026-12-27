@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createLimiter, machineAction} from '../server/machine.mjs';
+import {createLimiter, MACHINE_ACTIONS, machineAction} from '../server/machine.mjs';
 
 test('wrong passwords lock the buttons after the limit, then unlock', () => {
   const l = createLimiter({max: 3, window: 1000, lockout: 5000});
@@ -20,8 +20,10 @@ test('failures outside the window are forgotten', () => {
 });
 
 test('actions and passwords are validated before anything runs', async () => {
+  assert.deepEqual(MACHINE_ACTIONS, ['reboot', 'poweroff', 'sleep']);
   await assert.rejects(machineAction('halt', 'pw'), /Unsupported/);
   await assert.rejects(machineAction('reboot', ''), /password/);
+  await assert.rejects(machineAction('sleep', ''), /password/);
   await assert.rejects(machineAction('reboot', 42), /password/);
   await assert.rejects(machineAction('reboot', 'a\0b'), /password/);
   await assert.rejects(machineAction('poweroff', 'x'.repeat(513)), /password/);

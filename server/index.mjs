@@ -246,7 +246,7 @@ async function handlePost(pathname, p) {
     if (p.action === 'apply') { const st = await applyUpdate(); record(`Updating Homebase to ${st.job?.version}`); return st; }
     throw Error('Unsupported action');
   }
-  if (pathname === '/api/machine') { const out = await machineAction(p.action, p.password); record(p.action === 'reboot' ? 'Machine restart requested' : 'Machine power off requested'); return out; }
+  if (pathname === '/api/machine') { const out = await machineAction(p.action, p.password); record(p.action === 'reboot' ? 'Machine restart requested' : p.action === 'sleep' ? `Machine sleep requested${out.wakeTime ? ` (wake at ${out.wakeTime})` : ''}` : 'Machine power off requested'); return out; }
   if (pathname === '/api/storage') { if (!STORAGE_POST[p.action]) throw Error('Unsupported action'); return STORAGE_POST[p.action](p); }
   if (pathname === '/api/alerts') return updateAlerts(p);
   if (pathname === '/api/traffic/control') { const c = await updateControl(p); record(`traffic: ${p.action} ${p.sid || p.ip}`); return c; }

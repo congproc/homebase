@@ -1,9 +1,9 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
-import {AlertTriangle, ArrowUpRight, BarChart3, Box, Check, Download, Gauge, Globe, HardDrive, Lock, Plug, Power, RefreshCw, RotateCw, ShieldCheck, Terminal, Trash2, Zap} from 'lucide-react';
+import {AlertTriangle, ArrowUpRight, BarChart3, Box, Check, Download, Gauge, Globe, HardDrive, Lock, Moon, Plug, Power, RefreshCw, RotateCw, ShieldCheck, Terminal, Trash2, Zap} from 'lucide-react';
 import {toast} from 'sonner';
 import {Dialog, DialogContent, DialogDescription, DialogTitle, useConfirm} from './components/ui';
 import {Panel, Pill, Skeleton} from './components/panels';
-import {ago, apiPost, bytes, getCached, setCached} from './lib/format';
+import {ago, apiPost, bytes, getCached, nextWakeSummary, setCached} from './lib/format';
 import {clearAllOfflineData, clearOfflineHistory, getOfflineStats, saveRetentionSettings} from './lib/offline-store';
 import type {OfflineStats} from './lib/offline-store';
 import {SetupPasswordDialog} from './components/PowerSetup';
@@ -128,7 +128,7 @@ export function OfflineCachePanel() {
     <div className="feature-list">
       <div className="feature-row">
         <span className="feature-icon"><HardDrive size={16} /></span>
-        <div style={{flex: 1}}>
+        <div>
           <strong>{bytes(stats.totalBytes)} saved on this device</strong>
           <small>{bytes(stats.budgetBytes)} limit ({pct}% used) · passwords and private logs are never saved.</small>
         </div>
@@ -194,33 +194,150 @@ export function FeaturesPanel({features}: {features?: Features}) {
 }
 
 /* ---------- MachinePower ---------- */
-type Machine = {control: boolean; setupCommand: string; retryAfter: number};
-type MAction = 'reboot' | 'poweroff';
+type Machine = {control: boolean; sleepControl?: boolean; setupCommand: string; retryAfter: number};
+type SleepPreview = {config?: {wakeTime?: string; enabled?: boolean}; timezone?: string; installed?: boolean};
+type MAction = 'sleep' | 'reboot' | 'poweroff';
 const MCOPY: Record<MAction, {title: string; verb: string; busy: string}> = {
+  sleep: {title: 'Put the server to sleep?', verb: 'Sleep now', busy: 'Sleeping…'},
   reboot: {title: 'Restart the server?', verb: 'Restart', busy: 'Restarting…'},
   poweroff: {title: 'Power off the server?', verb: 'Power off', busy: 'Powering off…'},
 };
-export function MachinePower({token, hostname, user}: {token?: string; hostname?: string; user?: string}) {
+
+function useMachineState() {
   const [m, setM] = useState<Machine | null>(() => getCached<Machine>('/api/machine'));
-  const [action, setAction] = useState<MAction | null>(null);
-  const [setupOpen, setSetupOpen] = useState(false);
+  const refresh = useCallback(async () => {
+    try {
+      const r = await fetch('/api/machine');
+      if (r.ok) setM(setCached('/api/machine', await r.json() as Machine));
+    } catch { /* unavailable */ }
+  }, []);
+  useEffect(() => {
+    let live = true;
+    fetch('/api/machine').then(r => r.ok ? r.json() : null).then(v => { if (live && v) setM(setCached('/api/machine', v as Machine)); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
+  return [m, setM, refresh] as const;
+}
+
+export function MachineActionDialog({action, open, onClose, token, hostname, user, machine, wakeTime, timezone, powerInstalled, onNeedSetup, opener}: {
+  action: MAction | null; open: boolean; onClose: () => void; token?: string; hostname?: string; user?: string;
+  machine: Machine | null; wakeTime?: string | null; timezone?: string; powerInstalled?: boolean;
+  onNeedSetup?: () => void; opener?: React.RefObject<HTMLButtonElement | null>;
+}) {
   const [password, setPassword] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false);
-  const opener = useRef<HTMLButtonElement | null>(null), input = useRef<HTMLInputElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (open) { setPassword(''); setError(''); } }, [open, action]);
   useEffect(() => { if (error && !busy) input.current?.focus(); }, [error, busy]);
-  useEffect(() => { let live = true; fetch('/api/machine').then(r => r.ok ? r.json() : null).then(v => { if (live && v) setM(setCached('/api/machine', v as Machine)); }).catch(() => {}); return () => { live = false; }; }, []);
-  if (!m) return null;
-  const open = (a: MAction, e: React.MouseEvent<HTMLButtonElement>) => { opener.current = e.currentTarget; setAction(a); setPassword(''); setError(''); };
-  const close = () => { if (!busy) { setAction(null); setPassword(''); } };
+
+  const close = () => { if (!busy) { setPassword(''); setError(''); onClose(); } };
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); if (!token || !action || !password) return;
     setBusy(true); setError('');
     try {
       const r = await apiPost<{output?: string}>('/api/machine', token, {action, password});
-      setPassword(''); setAction(null); toast.success(r.output || 'Done', {duration: 15000});
+      setPassword(''); onClose(); toast.success(r.output || 'Done', {duration: 15000});
     } catch (err) { setPassword(''); setError((err as Error).message); } finally { setBusy(false); }
   };
-  const disabled = !token || !m.control, title = m.control ? undefined : 'Needs the updated admin setup', c = action ? MCOPY[action] : null;
+
+  const c = action ? MCOPY[action] : null;
+  const wake = action === 'sleep' ? nextWakeSummary(wakeTime, timezone) : null;
+  const needsSleepRefresh = action === 'sleep' && (machine?.sleepControl === false || powerInstalled === false);
+  const title = action === 'sleep' && wake ? `Sleep until ${wake.wakeTime}?` : c?.title;
+
+  return <Dialog open={open && !!action} onOpenChange={o => !o && close()}><DialogContent onCloseAutoFocus={e => { if (opener?.current) { e.preventDefault(); opener.current.focus(); } }}>
+    <DialogTitle>{title}</DialogTitle>
+    <DialogDescription asChild><div className="confirm-body">{action === 'sleep'
+      ? <>
+          <p><strong>{hostname || 'The server'}</strong> will suspend now{wake
+            ? <> and wake automatically <strong>{wake.day} at {wake.wakeTime}</strong> (in {wake.inText}{timezone ? `, ${timezone}` : ''}).</>
+            : ' and wake automatically at your scheduled wake time.'}</p>
+          <p>Unlike the automatic nightly check, manual sleep suspends immediately even if sessions or services are busy. Connections and the dashboard pause until it wakes up.</p>
+        </>
+      : action === 'reboot'
+        ? <p><strong>{hostname || 'The server'}</strong> restarts. Containers, tmux sessions, coding agents and unsaved work stop; services set to start at boot come back on their own. The dashboard is unreachable for a minute or two.</p>
+        : <p><strong>{hostname || 'The server'}</strong> shuts down completely. <strong>It will not turn on again by itself</strong> (no scheduled wake): someone has to press the power button or use Wake-on-LAN. You lose access to it from here until then.</p>}
+    </div></DialogDescription>
+    {needsSleepRefresh ? <div className="dialog-form">
+      <p className="form-help">Sleep now needs a one-time refresh of server controls so Homebase can arm the RTC wake alarm and suspend the server.</p>
+      <div className="dialog-actions">
+        <button type="button" className="button" onClick={close}>Cancel</button>
+        {onNeedSetup && <button type="button" className="button primary" disabled={!token} onClick={() => { close(); onNeedSetup(); }}><Lock size={14} /> Refresh with password</button>}
+      </div>
+    </div> : <form className="dialog-form" onSubmit={submit}>
+      <label htmlFor="machine-password">Password for <span className="mono">{user || 'the server account'}</span></label>
+      <input ref={input} id="machine-password" type="password" autoComplete="current-password" autoFocus value={password} onChange={e => { setPassword(e.target.value); setError(''); }} disabled={busy} aria-invalid={!!error} aria-describedby="machine-password-help" />
+      <p id="machine-password-help" className={error ? 'form-help form-error' : 'form-help'} aria-live="assertive">
+        {error || (machine?.retryAfter ? `Too many wrong passwords. Try again in ${Math.ceil(machine.retryAfter / 60)} min.` : null) || 'The login password of the account Homebase runs as on the server. It is checked on the server and never stored.'}</p>
+      <div className="dialog-actions"><button type="button" className="button" onClick={close} disabled={busy}>Cancel</button>
+        <button className={`button ${action === 'sleep' ? 'primary' : 'destructive'}`} disabled={busy || !password}>
+          {action === 'sleep' ? <Moon size={14} /> : action === 'reboot' ? <RotateCw size={14} className={busy ? 'spin' : ''} /> : <Power size={14} />} {busy ? c?.busy : c?.verb}
+        </button></div>
+    </form>}
+  </DialogContent></Dialog>;
+}
+
+export function SleepNowButton({token, hostname, user, wakeTime, timezone, powerInstalled, onRefreshed, label}: {
+  token?: string; hostname?: string; user?: string; wakeTime?: string | null; timezone?: string;
+  powerInstalled?: boolean; onRefreshed?: () => void; label?: string;
+}) {
+  const [m, setM, refreshMachine] = useMachineState();
+  const [open, setOpen] = useState(false);
+  const [setupOpen, setSetupOpen] = useState(false);
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const wake = nextWakeSummary(wakeTime, timezone);
+  return <>
+    <button ref={opener} type="button" className="button small primary schedule-sleep-btn" disabled={!token}
+      title={wake ? `Sleep now and wake ${wake.day} at ${wake.wakeTime} (in ${wake.inText})` : 'Sleep now and wake at the scheduled wake time'}
+      onClick={() => setOpen(true)}>
+      <Moon size={13} /> {label ?? (wake ? `Sleep until ${wake.wakeTime}` : 'Sleep now')}
+    </button>
+    <MachineActionDialog action="sleep" open={open} onClose={() => setOpen(false)} token={token} hostname={hostname} user={user}
+      machine={m} wakeTime={wakeTime} timezone={timezone} powerInstalled={powerInstalled}
+      onNeedSetup={() => setSetupOpen(true)} opener={opener} />
+    <SetupPasswordDialog
+      open={setupOpen}
+      action="power"
+      user={user}
+      retryAfter={m?.retryAfter}
+      token={token}
+      onClose={() => setSetupOpen(false)}
+      onDone={() => {
+        setM(prev => prev ? setCached('/api/machine', {...prev, control: true, sleepControl: true}) : prev);
+        void refreshMachine();
+        onRefreshed?.();
+        toast.success('Server controls updated — Sleep now is ready');
+        setOpen(true);
+      }}
+    />
+  </>;
+}
+
+export function MachinePower({token, hostname, user}: {token?: string; hostname?: string; user?: string}) {
+  const [m, setM, refreshMachine] = useMachineState();
+  const [power, setPower] = useState<SleepPreview | null>(() => getCached<SleepPreview>('/api/power'));
+  const [action, setAction] = useState<MAction | null>(null);
+  const [setupOpen, setSetupOpen] = useState(false);
+  const opener = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    let live = true;
+    fetch('/api/power').then(r => r.ok ? r.json() : null).then(v => { if (live && v) setPower(setCached('/api/power', v as SleepPreview)); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
+  if (!m) return null;
+  const open = (a: MAction, e: React.MouseEvent<HTMLButtonElement>) => {
+    opener.current = e.currentTarget;
+    if (a === 'sleep') {
+      const latest = getCached<SleepPreview>('/api/power');
+      if (latest) setPower(latest);
+      fetch('/api/power').then(r => r.ok ? r.json() : null).then(v => { if (v) setPower(setCached('/api/power', v as SleepPreview)); }).catch(() => {});
+    }
+    setAction(a);
+  };
+  const disabled = !token || !m.control, title = m.control ? undefined : 'Needs the updated admin setup';
+  const wake = nextWakeSummary(power?.config?.wakeTime, power?.timezone);
+  const sleepTitle = !m.control ? title : wake ? `Sleep now and wake ${wake.day} at ${wake.wakeTime} (in ${wake.inText})` : 'Sleep now and wake at the scheduled wake time';
   return <div className="machine-power">
+    <button className="button small" disabled={disabled} title={sleepTitle} onClick={e => open('sleep', e)}><Moon size={13} /> Sleep</button>
     <button className="button small" disabled={disabled} title={title ?? 'Restart the server'} onClick={e => open('reboot', e)}><RotateCw size={13} /> Restart</button>
     <button className="button small danger-outline" disabled={disabled} title={title ?? 'Power off the server'} onClick={e => open('poweroff', e)}><Power size={13} /> Power off</button>
     {!m.control && <button className="button small machine-setup" onClick={() => setSetupOpen(true)}><Lock size={13} /> <span>Set up controls</span></button>}
@@ -232,24 +349,14 @@ export function MachinePower({token, hostname, user}: {token?: string; hostname?
       token={token}
       onClose={() => setSetupOpen(false)}
       onDone={() => {
-        setM(prev => prev ? setCached('/api/machine', {...prev, control: true}) : prev);
+        setM(prev => prev ? setCached('/api/machine', {...prev, control: true, sleepControl: true}) : prev);
+        void refreshMachine();
         toast.success('Admin & power controls are ready');
       }}
     />
-    <Dialog open={!!action} onOpenChange={o => !o && close()}><DialogContent onCloseAutoFocus={e => { e.preventDefault(); opener.current?.focus(); }}>
-      <DialogTitle>{c?.title}</DialogTitle>
-      <DialogDescription asChild><div className="confirm-body">{action === 'reboot'
-        ? <p><strong>{hostname || 'The server'}</strong> restarts. Containers, tmux sessions, coding agents and unsaved work stop; services set to start at boot come back on their own. The dashboard is unreachable for a minute or two.</p>
-        : <p><strong>{hostname || 'The server'}</strong> shuts down completely. <strong>It will not turn on again by itself</strong> (no scheduled wake): someone has to press the power button or use Wake-on-LAN. You lose access to it from here until then.</p>}</div></DialogDescription>
-      <form className="dialog-form" onSubmit={submit}>
-        <label htmlFor="machine-password">Password for <span className="mono">{user || 'the server account'}</span></label>
-        <input ref={input} id="machine-password" type="password" autoComplete="current-password" autoFocus value={password} onChange={e => { setPassword(e.target.value); setError(''); }} disabled={busy} aria-invalid={!!error} aria-describedby="machine-password-help" />
-        <p id="machine-password-help" className={error ? 'form-help form-error' : 'form-help'} aria-live="assertive">
-          {error || (m.retryAfter ? `Too many wrong passwords. Try again in ${Math.ceil(m.retryAfter / 60)} min.` : null) || 'The login password of the account Homebase runs as on the server. It is checked on the server and never stored.'}</p>
-        <div className="dialog-actions"><button type="button" className="button" onClick={close} disabled={busy}>Cancel</button>
-          <button className="button destructive" disabled={busy || !password}>{action === 'reboot' ? <RotateCw size={14} className={busy ? 'spin' : ''} /> : <Power size={14} />} {busy ? c?.busy : c?.verb}</button></div>
-      </form>
-    </DialogContent></Dialog>
+    <MachineActionDialog action={action} open={!!action} onClose={() => setAction(null)} token={token} hostname={hostname} user={user}
+      machine={m} wakeTime={power?.config?.wakeTime} timezone={power?.timezone} powerInstalled={power?.installed}
+      onNeedSetup={() => setSetupOpen(true)} opener={opener} />
   </div>;
 }
 

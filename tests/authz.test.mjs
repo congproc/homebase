@@ -51,6 +51,7 @@ test('every API role is enforced for each actor, including destructive storage a
   assertRole('POST', '/api/action', 'operator', {kind: 'docker', action: 'logs'});
   assertRole('POST', '/api/action', 'operator', {kind: 'tmux', action: 'capture'});
   assertRole('POST', '/api/machine', 'owner', {action: 'poweroff'});
+  assertRole('POST', '/api/machine', 'owner', {action: 'sleep'});
 });
 
 test('unknown paths, methods, actions and actor roles are denied', () => {

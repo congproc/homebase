@@ -1,15 +1,17 @@
 import {useCallback, useEffect, useId, useRef, useState} from 'react';
-import {AlertTriangle, ArrowUpRight, Check, ChevronDown, Clock, Globe, Monitor, MonitorOff, Moon, Play, Power as PowerIcon, RefreshCw, RotateCcw, ShieldCheck, Sun, Trash2} from 'lucide-react';
+import {AlertTriangle, ArrowUpRight, Check, ChevronDown, Clock, Copy, Globe, Monitor, MonitorOff, Moon, Play, Power as PowerIcon, RefreshCw, RotateCcw, ShieldCheck, Sun, Trash2} from 'lucide-react';
 import {toast} from 'sonner';
 import {Switch, useConfirm} from './components/ui';
 import {PowerSetupNotice} from './components/PowerSetup';
 import {Empty, Panel, Pill, Skeleton} from './components/panels';
-import {apiPost, getCached, setCached, usePolled} from './lib/format';
+import {SleepNowButton} from './HostPanels';
+import {apiPost, copyText, getCached, setCached, usePolled} from './lib/format';
 
 type Config = {enabled: boolean; sleepTime: string; wakeTime: string; blockSsh: boolean; blockTmux: boolean; services: Record<string, boolean>};
-type HostedService = {id: string; remoteUrl?: string; unit: string; name: string; description: string; scope: string; state: string; subState: string; pid: number | null; memory: number | null; cpuSeconds: number | null; startedAt: string | null; bootEnabled: boolean; restart: string; type: string; preventSleep: boolean; blockingNow: boolean; url?: string; port?: number; manual?: boolean; error?: string; responding?: boolean; endpointStatus?: number; bootTarget?: string; manageable?: boolean; missing?: {exec?: string; dir?: string}; job?: {timer: string | null; next: string | null; lastStart: string | null; lastExit: string | null; result: string | null; exitStatus: number}};
+type TailscaleRoute = {url: string; port: number | null; public?: boolean};
+type HostedService = {id: string; remoteUrl?: string; tailnetUrl?: string; tailnetKind?: 'serve' | 'funnel' | 'direct' | 'configured'; unit: string; name: string; description: string; scope: string; state: string; subState: string; pid: number | null; memory: number | null; cpuSeconds: number | null; startedAt: string | null; bootEnabled: boolean; restart: string; type: string; preventSleep: boolean; blockingNow: boolean; url?: string; port?: number; ports?: number[]; localOnly?: boolean; manual?: boolean; error?: string; responding?: boolean; endpointStatus?: number; bootTarget?: string; manageable?: boolean; missing?: {exec?: string; dir?: string}; job?: {timer: string | null; next: string | null; lastStart: string | null; lastExit: string | null; result: string | null; exitStatus: number}};
 type RetiredUnit = {id: string; scope: 'user' | 'system'; unit: string; timer: string | null; retiredAt: string; wasEnabled: boolean};
-type Power = {setupCommand: string; installed: boolean; serviceControl?: boolean; serviceManage?: boolean; retired?: RetiredUnit[]; config: Config; configError?: string; timezone: string; timerState: string; nextAttempt: string | null; lastAttempt: string | null; lastOutcome: string; lastReasons: string[]; services: HostedService[]; error?: string};
+type Power = {setupCommand: string; installed: boolean; serviceControl?: boolean; serviceManage?: boolean; retired?: RetiredUnit[]; tailnetHost?: string | null; tailscaleRoutes?: TailscaleRoute[]; config: Config; configError?: string; timezone: string; timerState: string; nextAttempt: string | null; lastAttempt: string | null; lastOutcome: string; lastReasons: string[]; services: HostedService[]; error?: string};
 type Desktop = {installed: boolean; manager: string | null; running: boolean; state: string; bootDefault: string; bootsToDesktop: boolean; sessions: {user: string; type: string; active: boolean}[]; memory: number | null; control: boolean; setupCommand: string};
 
 const fmtMin = (m: number) => m < 1 ? '<1m' : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 1440)}d ${Math.floor((m % 1440) / 60)}h`;
@@ -67,7 +69,7 @@ function DesktopPanel({token}: {token?: string}) {
   </Panel>;
 }
 
-export default function PowerPanel({mode, token, refreshTick = 0}: {mode: 'services' | 'settings'; token?: string; refreshTick?: number}) {
+export default function PowerPanel({mode, token, refreshTick = 0, hostname, user}: {mode: 'services' | 'settings'; token?: string; refreshTick?: number; hostname?: string; user?: string}) {
   const cachedPower = getCached<Power>('/api/power');
   const [power, setPower] = useState<Power | null>(cachedPower), [draft, setDraft] = useState<Config | null>(() => cachedPower ? structuredClone(cachedPower.config) : null);
   const [error, setError] = useState(''), [saving, setSaving] = useState(false), [pending, setPending] = useState<string | null>(null);
@@ -121,7 +123,33 @@ export default function PowerPanel({mode, token, refreshTick = 0}: {mode: 'servi
   };
   const disabled = saving || !token || !power?.installed;
   if (!power) return error ? <div className="error-banner">{error}</div> : <div className="power-view"><div className="power-summary">{[0, 1, 2].map(i => <div key={i}><Skeleton h={44} /></div>)}</div><Skeleton h={260} /></div>;
-  const serviceUrl = (s: HostedService) => !window.location.hostname.endsWith('.ts.net') ? s.url : s.id === 'user:homebase.service' ? window.location.origin : s.remoteUrl?.replaceAll('{hostname}', window.location.hostname);
+  const host = window.location.hostname;
+  const onTailnet = host.endsWith('.ts.net');
+  const isLoopbackHost = host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
+  const localServiceUrl = (s: HostedService) => {
+    if (!s.url) return undefined;
+    if (!isLoopbackHost && !onTailnet && !s.localOnly && s.port) return `http://${host}:${s.port}`;
+    return s.url;
+  };
+  const tailnetServiceUrl = (s: HostedService) => {
+    if (s.tailnetUrl) return s.tailnetUrl;
+    if (onTailnet) {
+      if (s.id === 'user:homebase.service') return window.location.origin;
+      if (s.remoteUrl) return s.remoteUrl.replaceAll('{hostname}', host);
+      if (s.port && s.localOnly === false) return `http://${host}:${s.port}`;
+    }
+    return undefined;
+  };
+  const shortTailnetLabel = (href: string, kind?: HostedService['tailnetKind']) => {
+    const prefix = kind === 'funnel' ? 'Funnel' : 'Tailnet';
+    try {
+      const u = new URL(href);
+      if (u.pathname && u.pathname !== '/') return `${prefix} ${u.pathname}`;
+      if (u.port) return `${prefix} :${u.port}`;
+    } catch { /* fallback */ }
+    return prefix;
+  };
+  const tailnetKindLabel = (kind?: HostedService['tailnetKind']) => kind ? ({serve: 'Tailscale Serve', funnel: 'Tailscale Funnel', direct: 'Direct on tailnet', configured: 'Configured'}[kind] ?? null) : null;
   const dirty = !!draft && JSON.stringify(draft) !== JSON.stringify(power.config);
   const isUp = (s: HostedService) => ['active', 'activating', 'reloading'].includes(s.state);
   const isStopped = (s: HostedService) => s.state === 'inactive' || s.state === 'failed';
@@ -161,16 +189,30 @@ export default function PowerPanel({mode, token, refreshTick = 0}: {mode: 'servi
         const bootLabel = (s: HostedService) => !s.job ? 'Start at boot' : s.bootTarget && s.bootTarget !== s.unit ? 'Run on schedule' : 'Run at boot';
         const bootHint = (s: HostedService) => s.manageable ? null : s.unit.startsWith('homebase') || s.manual ? 'Homebase always starts at boot.' : s.scope === 'system' && !power.serviceManage ? 'Needs the updated admin setup.' : 'Managed outside Homebase.';
         const row = (s: HostedService) => {
-          const up = isUp(s), url = serviceUrl(s), open = openId === s.id, det = `${uid}-${s.id}`, self = s.id === 'user:homebase.service';
-          const primary = url && s.state === 'active' && s.responding !== false ? <a href={url} target="_blank" rel="noreferrer" className="button small svc-primary" aria-label={`Open ${s.name}`}>Open <ArrowUpRight size={13} /></a>
-            : isStopped(s) && !s.job && !s.manual ? <button className="button small primary svc-primary" disabled={locked(s)} aria-label={`Start ${s.name}`} onClick={() => control(s, 'start')}><Play size={13} className={busy(s, 'start') ? 'spin' : ''} /> {busy(s, 'start') ? 'Starting…' : 'Start'}</button> : null;
+          const up = isUp(s), localHref = localServiceUrl(s), tailnetHref = tailnetServiceUrl(s), open = openId === s.id, det = `${uid}-${s.id}`, self = s.id === 'user:homebase.service';
+          const reachable = s.state === 'active' && s.responding !== false;
+          const actions = <div className="svc-links">
+            {reachable ? <>
+              {onTailnet ? <>
+                {s.port && <span className="svc-port-tag mono" title={localHref || `Host port ${s.port}`}>:{s.port}</span>}
+                {tailnetHref && <a href={tailnetHref} target="_blank" rel="noreferrer" className="button small svc-link tailnet" title={tailnetHref} aria-label={`Open ${s.name} on Tailnet (${tailnetHref})`}><Globe size={12} /><span>{shortTailnetLabel(tailnetHref, s.tailnetKind)}</span><ArrowUpRight size={12} /></a>}
+              </> : <>
+                {localHref ? <a href={localHref} target="_blank" rel="noreferrer" className="button small svc-link" title={localHref} aria-label={`Open ${s.name} (${localHref})`}><span className="mono">{s.port ? `:${s.port}` : 'Open'}</span><ArrowUpRight size={12} /></a>
+                  : s.port ? <span className="svc-port-tag mono" title={`Host port ${s.port}`}>:{s.port}</span> : null}
+                {tailnetHref && <a href={tailnetHref} target="_blank" rel="noreferrer" className="button small svc-link tailnet" title={tailnetHref} aria-label={`Open ${s.name} on Tailnet (${tailnetHref})`}><Globe size={12} /><span>{shortTailnetLabel(tailnetHref, s.tailnetKind)}</span><ArrowUpRight size={12} /></a>}
+              </>}
+            </> : <>
+              {s.port && <span className="svc-port-tag mono" title={`Host port ${s.port}`}>:{s.port}</span>}
+              {isStopped(s) && !s.job && !s.manual && <button className="button small primary svc-primary" disabled={locked(s)} aria-label={`Start ${s.name}`} onClick={() => control(s, 'start')}><Play size={13} className={busy(s, 'start') ? 'spin' : ''} /> {busy(s, 'start') ? 'Starting…' : 'Start'}</button>}
+            </>}
+          </div>;
           return <li key={s.id} className={`svc ${open ? 'open' : ''}`}>
             <div className="svc-row">
               <button type="button" className="svc-main" aria-expanded={open} aria-controls={open ? det : undefined} onClick={() => setOpenId(open ? null : s.id)}>
                 <span className={`svc-dot ${tone(s)}`} aria-hidden="true" />
                 <span className="svc-text"><strong title={s.name}>{s.name}</strong><span className={tone(s) === 'bad' ? 'svc-fact bad' : 'svc-fact'}>{fact(s)}</span></span>
               </button>
-              {primary}
+              {actions}
               <ChevronDown size={16} className="svc-chevron" aria-hidden="true" />
             </div>
             {open && <div className="svc-details" id={det}>
@@ -180,7 +222,21 @@ export default function PowerPanel({mode, token, refreshTick = 0}: {mode: 'servi
                   <div><dt>Schedule</dt><dd className="mono">{s.job.timer || 'None'}</dd></div>
                   <div><dt>Last run</dt><dd>{rel(s.job.lastExit || s.job.lastStart)}{s.job.lastStart && s.job.lastExit && <> · {s.job.result === 'success' ? 'OK' : `failed (${s.job.result}${s.job.exitStatus ? `, exit ${s.job.exitStatus}` : ''})`}, {Math.max(0, Math.round((Date.parse(s.job.lastExit) - Date.parse(s.job.lastStart)) / 1000))}s</>}</dd></div>
                 </> : <>
-                  <div><dt>Address</dt><dd className="mono">{s.port ? `:${s.port}` : 'None'}{s.responding !== undefined && up && <span className={s.responding ? 'lime' : 'red'}> · {s.responding ? 'responding' : 'not responding'}</span>}</dd></div>
+                  <div><dt>Host address</dt><dd>
+                    {localHref ? <span className="svc-url-row">
+                      <a href={localHref} target="_blank" rel="noreferrer" className="svc-detail-link mono">{localHref} <ArrowUpRight size={12} /></a>
+                      <button type="button" className="svc-copy" aria-label={`Copy ${localHref}`} title="Copy address" onClick={() => copyText(localHref, 'Address copied')}><Copy size={12} /></button>
+                    </span> : <span className="mono">{s.port ? `:${s.port}` : 'None'}</span>}
+                    {s.ports && s.ports.length > 1 && <span className="dim mono"> · also {s.ports.filter(p => p !== s.port).map(p => `:${p}`).join(', ')}</span>}
+                    {s.responding !== undefined && up && <span className={s.responding ? 'lime' : 'red'}> · {s.responding ? 'responding' : 'not responding'}</span>}
+                  </dd></div>
+                  <div><dt>Tailnet link</dt><dd>
+                    {tailnetHref ? <span className="svc-url-row">
+                      <a href={tailnetHref} target="_blank" rel="noreferrer" className="svc-detail-link mono">{tailnetHref} <ArrowUpRight size={12} /></a>
+                      <button type="button" className="svc-copy" aria-label={`Copy ${tailnetHref}`} title="Copy tailnet link" onClick={() => copyText(tailnetHref, 'Tailnet link copied')}><Copy size={12} /></button>
+                      {tailnetKindLabel(s.tailnetKind) && <span className="dim">· {tailnetKindLabel(s.tailnetKind)}</span>}
+                    </span> : <span className="dim">{s.port ? (s.localOnly ? 'Local only (127.0.0.1)' : power.tailnetHost ? 'Not exposed' : 'Tailscale unavailable') : 'None'}</span>}
+                  </dd></div>
                   <div><dt>Crash recovery</dt><dd>{s.restart === 'always' || s.restart === 'on-failure' ? 'Restarts automatically' : 'None'}</dd></div>
                 </>}
                 <div><dt>Unit</dt><dd className="mono">{s.unit} <span className="dim">· {s.scope === 'user' ? 'user' : 'system'}</span></dd></div>
@@ -226,7 +282,10 @@ export default function PowerPanel({mode, token, refreshTick = 0}: {mode: 'servi
           <div><span className="schedule-icon morning"><Sun size={22} /></span><div><small>Wake up</small><strong>{power.config.wakeTime}</strong></div></div>
         </div>
         <DayTimeline sleep={draft.sleepTime} wake={draft.wakeTime} enabled={draft.enabled} timezone={power.timezone} />
-        <div className="schedule-foot"><span><Clock size={13} /> Next attempt: {power.nextAttempt || 'Not scheduled'}</span><span>{power.timezone}</span></div>
+        <div className="schedule-foot">
+          <span><Clock size={13} /> Next attempt: {power.nextAttempt || 'Not scheduled'} · {power.timezone}</span>
+          <SleepNowButton token={token} hostname={hostname} user={user} wakeTime={power.config.wakeTime} timezone={power.timezone} powerInstalled={power.installed} onRefreshed={() => { void refresh(); }} />
+        </div>
       </div>
       <Panel title="Last nightly check" sub={power.lastAttempt || 'No previous attempt recorded'} action={<Pill on={/resum|suspend/i.test(power.lastOutcome)}>{power.lastOutcome}</Pill>}>
         <div className="sleep-history">{power.lastReasons.length ? <ul>{power.lastReasons.map(r => <li key={r}>{r}</li>)}</ul> : <p>No blocking reasons recorded in the latest check.</p>}

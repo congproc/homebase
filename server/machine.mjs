@@ -5,7 +5,7 @@ import os from 'node:os';
 import {config} from './config.mjs';
 import {sudoAllows} from './sudo.mjs';
 
-export const MACHINE_ACTIONS = ['reboot', 'poweroff'];
+export const MACHINE_ACTIONS = ['reboot', 'poweroff', 'sleep'];
 const exec = (bin, args, {input, timeout = 30000} = {}) => new Promise(resolve => {
   const c = execFile(bin, args, {timeout, maxBuffer: 1024 * 1024}, (e, out, err) =>
     resolve({ok: !e, output: out.trim(), error: e ? (e.code === 'ENOENT' ? 'Not installed' : err.trim() || e.message) : undefined}));
@@ -46,7 +46,13 @@ export function verifyOwnPassword(password, {chkpwd = ['/usr/sbin/unix_chkpwd', 
   });
 }
 
-export const getMachine = async () => ({control: await sudoAllows(`${config.powerHelper} machine`), setupCommand: config.setupCommand, retryAfter: limiter.retryAfter()});
+export const getMachine = async () => {
+  const [control, sleepControl] = await Promise.all([
+    sudoAllows(`${config.powerHelper} machine`),
+    sudoAllows(`${config.powerHelper} machine sleep`),
+  ]);
+  return {control, sleepControl, setupCommand: config.setupCommand, retryAfter: limiter.retryAfter()};
+};
 
 export async function machineAction(action, password) {
   if (!MACHINE_ACTIONS.includes(action)) throw Error('Unsupported action');
@@ -54,13 +60,31 @@ export async function machineAction(action, password) {
   return exclusive(async () => {
     const wait = limiter.retryAfter();
     if (wait) throw Error(`Too many wrong passwords. Try again in ${Math.ceil(wait / 60)} min.`);
-    if (!(await getMachine()).control) throw Error('Reboot and power off need the updated admin setup. Run: ' + config.setupCommand);
+    const machine = await getMachine();
+    if (action === 'sleep' ? !machine.sleepControl : !machine.control) {
+      throw Error(action === 'sleep'
+        ? 'Sleep now needs the updated admin setup. Run: ' + config.setupCommand
+        : 'Reboot and power off need the updated admin setup. Run: ' + config.setupCommand);
+    }
     const result = await exec('sudo', ['-n', config.powerHelper, 'machine', action], {input: password, timeout: 30000});
     if (!result.ok) {
       if (/incorrect password/i.test(result.error || '')) throw Error(failMsg(limiter.fail()));
       throw Error(result.error || `Could not ${action}`);
     }
     limiter.reset();
+    if (action === 'sleep') {
+      let wakeInfo = {};
+      try { wakeInfo = JSON.parse(result.output || '{}'); } catch {}
+      const wakeTime = typeof wakeInfo.wakeTime === 'string' ? wakeInfo.wakeTime : null;
+      const wakeAt = typeof wakeInfo.wakeAt === 'string' ? wakeInfo.wakeAt : null;
+      return {
+        output: wakeTime
+          ? `Going to sleep in a few seconds. Scheduled to wake at ${wakeTime}.`
+          : 'Going to sleep in a few seconds. It will wake at the scheduled wake time.',
+        ...(wakeTime ? {wakeTime} : {}),
+        ...(wakeAt ? {wakeAt} : {}),
+      };
+    }
     return {output: action === 'reboot' ? 'Restarting in a few seconds. The dashboard comes back when the server is up.' : 'Powering off in a few seconds.'};
   });
 }

@@ -24,6 +24,46 @@ export const until = (ms: number) => {
   const d = Math.floor(h / 24);
   return h % 24 ? `${d}d ${h % 24}h` : `${d}d`;
 };
+
+export function nextWakeSummary(wakeTime?: string | null, timezone?: string, now = new Date()): {wakeTime: string; day: 'today' | 'tomorrow'; inText: string} | null {
+  if (!wakeTime || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(wakeTime)) return null;
+  const [wakeH, wakeM] = wakeTime.split(':').map(Number);
+  let nowH = now.getHours(), nowM = now.getMinutes(), nowS = now.getSeconds();
+  if (timezone) {
+    try {
+      const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+        hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZone: timezone,
+      }).formatToParts(now).map(p => [p.type, p.value]));
+      nowH = Number(parts.hour) % 24;
+      nowM = Number(parts.minute) || 0;
+      nowS = Number(parts.second) || 0;
+    } catch { /* fall back to local clock */ }
+  }
+  const diffSec = (wakeH * 3600 + wakeM * 60) - (nowH * 3600 + nowM * 60 + nowS);
+  const today = diffSec > 60;
+  const secondsUntil = today ? diffSec : diffSec + 86400;
+  return {wakeTime, day: today ? 'today' : 'tomorrow', inText: until(secondsUntil * 1000)};
+}
+
+export type ContainerPort = {hostPort: number; containerPort: number; proto: string; localOnly: boolean};
+const LOOPBACK_HOST = /^(?:127(?:\.\d{1,3}){3}|::1|localhost)$/i;
+
+export function parseContainerPorts(raw?: string): ContainerPort[] {
+  if (!raw) return [];
+  const byHostPort = new Map<number, ContainerPort>();
+  for (const part of raw.split(',')) {
+    const m = part.trim().match(/^(?:\[([^\]]+)\]|([^:]+))?:(\d+)->(\d+)\/(tcp|udp)$/i);
+    if (!m) continue;
+    const hostIp = (m[1] || m[2] || '').trim();
+    const hostPort = Number(m[3]), containerPort = Number(m[4]), proto = m[5].toLowerCase();
+    if (!Number.isInteger(hostPort) || hostPort < 1 || hostPort > 65535) continue;
+    const localOnly = LOOPBACK_HOST.test(hostIp);
+    const existing = byHostPort.get(hostPort);
+    if (!existing) byHostPort.set(hostPort, {hostPort, containerPort, proto, localOnly});
+    else if (!localOnly) existing.localOnly = false;
+  }
+  return [...byHostPort.values()].sort((a, b) => a.hostPort - b.hostPort);
+}
 export const since = (ms: number) => { const d = ms / 86400000; return d < 60 ? ago(ms) : d < 548 ? `${Math.round(d / 30.44)} months ago` : `${Math.round(d / 365.25)} years ago`; };
 export const clock = (t: number, seconds = false) => new Date(t).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', ...(seconds ? {second: '2-digit'} : {})});
 export const levelFor = (p: number, warn = 75, crit = 90): Level => p >= crit ? 'critical' : p >= warn ? 'warn' : 'ok';

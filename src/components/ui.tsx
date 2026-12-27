@@ -24,8 +24,15 @@ export function SidebarProvider({style, className, children}: {style?: React.CSS
 }
 export function Sidebar({className, children}: {className?: string; children: React.ReactNode}) {
   const {open, openMobile, setOpenMobile, isMobile} = useSidebar();
+  const hidden = isMobile ? !openMobile : !open;
+  React.useEffect(() => {
+    if (!isMobile || !openMobile) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpenMobile(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isMobile, openMobile, setOpenMobile]);
   return <>{isMobile && openMobile && <div data-slot="sidebar-backdrop" onClick={() => setOpenMobile(false)} />}
-    <aside data-slot="sidebar" data-state={!isMobile && !open ? 'collapsed' : 'expanded'} data-mobile-open={isMobile && openMobile ? 'true' : undefined} className={className}>{children}</aside></>;
+    <aside data-slot="sidebar" data-state={!isMobile && !open ? 'collapsed' : 'expanded'} data-mobile-open={isMobile && openMobile ? 'true' : undefined} aria-hidden={hidden || undefined} inert={hidden} className={className}>{children}</aside></>;
 }
 export const SidebarHeader = ({className, ...p}: React.ComponentProps<'div'>) => <div data-slot="sidebar-header" className={className} {...p} />;
 export const SidebarContent = ({className, ...p}: React.ComponentProps<'div'>) => <div data-slot="sidebar-content" className={className} {...p} />;

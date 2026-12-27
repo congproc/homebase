@@ -251,7 +251,7 @@ export function createTrueNasBridgeHandler({
     '/api/storage': () => adapter.storage(),
     '/api/power': () => adapter.power(),
     '/api/alerts': () => adapter.alerts(),
-    '/api/machine': () => ({available: false, reboot: false, poweroff: false, note: 'Power controls are managed directly in TrueNAS SCALE.'}),
+    '/api/machine': () => ({available: false, reboot: false, poweroff: false, sleep: false, note: 'Power controls are managed directly in TrueNAS SCALE.'}),
     '/api/update': () => ({current: agentVersion, latest: null, available: false, checking: false, canApply: false, note: 'Update the TrueNAS bridge container via TrueNAS Apps or Docker Compose.'}),
     '/api/profile': () => ({available: false, settings: {mode: 'off'}, note: 'Power profiles are not applicable on TrueNAS SCALE.'}),
     '/api/advisor': () => ({available: false, items: []}),

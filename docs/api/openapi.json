@@ -783,7 +783,7 @@
     "/api/v1/machine": {
       "get": {
         "operationId": "getMachine",
-        "summary": "Get machine reboot/poweroff capability and lockout status",
+        "summary": "Get machine sleep/reboot/poweroff capability and lockout status",
         "description": "Versioned mirror of GET /api/machine.",
         "tags": [
           "control"
@@ -813,7 +813,7 @@
       },
       "post": {
         "operationId": "runMachineAction",
-        "summary": "Trigger a password-confirmed host reboot or power off",
+        "summary": "Trigger a password-confirmed host sleep, reboot, or power off",
         "description": "Versioned mirror of POST /api/machine. Requires owner role and server account password verification.",
         "tags": [
           "control"
@@ -2985,7 +2985,8 @@
             "type": "string",
             "enum": [
               "reboot",
-              "poweroff"
+              "poweroff",
+              "sleep"
             ]
           },
           "password": {

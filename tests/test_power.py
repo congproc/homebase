@@ -490,6 +490,54 @@ class MachineTest(unittest.TestCase):
                 self.assertEqual(args[0], '/usr/bin/systemd-run')
                 self.assertEqual(args[-2:], ['/usr/bin/systemctl', action])
 
+    def test_next_wake_at_handles_before_after_and_near_wake_time(self):
+        tz = power.datetime.timezone(power.datetime.timedelta(hours=7))
+        # Past scheduled sleep (00:30), before wake (05:00): wakes today at 05:00.
+        after_sleep = power.datetime.datetime(2026, 12, 27, 1, 45, 0, tzinfo=tz)
+        self.assertEqual(power.next_wake_at('05:00', after_sleep), power.datetime.datetime(2026, 12, 27, 5, 0, 0, tzinfo=tz))
+        # Prior to scheduled sleep (22:30): wakes tomorrow at 05:00.
+        before_sleep = power.datetime.datetime(2026, 12, 27, 22, 30, 0, tzinfo=tz)
+        self.assertEqual(power.next_wake_at('05:00', before_sleep), power.datetime.datetime(2026, 12, 28, 5, 0, 0, tzinfo=tz))
+        # Within 60s of wake time: advances to tomorrow to avoid missing RTC alarm during suspend.
+        near_wake = power.datetime.datetime(2026, 12, 27, 4, 59, 30, tzinfo=tz)
+        self.assertEqual(power.next_wake_at('05:00', near_wake), power.datetime.datetime(2026, 12, 28, 5, 0, 0, tzinfo=tz))
+
+    def test_sleep_schedules_manual_night_sleep_and_prints_wake_json(self):
+        with tempfile.TemporaryDirectory() as directory:
+            script = pathlib.Path(directory) / 'server-night-sleep'
+            script.write_text('#!/bin/sh\n')
+            script.chmod(0o755)
+            with patch.object(power, 'NIGHT_SLEEP', script), \
+                 patch.object(power, 'RTCWAKE', (str(script),)), \
+                 patch.object(power, 'read_config', return_value={**power.DEFAULT, 'wakeTime': '05:30'}), \
+                 patch.object(power.sys, 'stdout', new_callable=io.StringIO) as out:
+                code, check, run = self.call('sleep')
+            self.assertEqual(code, 0)
+            check.assert_called_once_with('secret')
+            args = run.call_args[0][0]
+            self.assertEqual(args[0], '/usr/bin/systemd-run')
+            self.assertEqual(args[-2:], [str(script), '--now'])
+            payload = json.loads(out.getvalue())
+            self.assertEqual(payload['wakeTime'], '05:30')
+            self.assertIn('05:30:00', payload['wakeAt'])
+
+    def test_sleep_rejects_missing_controller_symlink_or_missing_rtcwake(self):
+        with tempfile.TemporaryDirectory() as directory:
+            missing = pathlib.Path(directory) / 'missing'
+            script = pathlib.Path(directory) / 'server-night-sleep'
+            script.write_text('#!/bin/sh\n')
+            script.chmod(0o755)
+            link = pathlib.Path(directory) / 'link'
+            link.symlink_to(script)
+            with patch.object(power, 'read_config', return_value=power.DEFAULT):
+                with patch.object(power, 'NIGHT_SLEEP', missing), self.assertRaisesRegex(ValueError, 'Sleep controller'):
+                    self.call('sleep')
+                with patch.object(power, 'NIGHT_SLEEP', link), self.assertRaisesRegex(ValueError, 'Sleep controller'):
+                    self.call('sleep')
+                with patch.object(power, 'NIGHT_SLEEP', script), patch.object(power, 'RTCWAKE', ('/nonexistent/rtcwake',)), \
+                     self.assertRaisesRegex(ValueError, 'RTC wake'):
+                    self.call('sleep')
+
     def test_password_goes_to_unix_chkpwd_on_stdin_for_the_owner(self):
         with patch.object(power, 'owner', return_value=('alice', 1000)), \
              patch.object(power.os.path, 'isfile', return_value=True), \
@@ -509,14 +557,15 @@ class SudoersTest(unittest.TestCase):
         self.assertEqual(rules, ['alice ALL=(root) NOPASSWD: /usr/local/sbin/homebase-power desktop on',
                                  'alice ALL=(root) NOPASSWD: /usr/local/sbin/homebase-power desktop off'])
 
-    def test_machine_rule_allows_only_reboot_and_poweroff(self):
+    def test_machine_rule_allows_only_reboot_poweroff_and_sleep(self):
         loader = importlib.machinery.SourceFileLoader('installer', str(pathlib.Path(__file__).resolve().parents[1] / 'system/install-power.py'))
         spec = importlib.util.spec_from_loader(loader.name, loader)
         installer = importlib.util.module_from_spec(spec)
         loader.exec_module(installer)
         rules = [l for l in installer.sudoers_for('alice').splitlines() if 'machine' in l and not l.startswith('#')]
         self.assertEqual(rules, ['alice ALL=(root) NOPASSWD: /usr/local/sbin/homebase-power machine reboot',
-                                 'alice ALL=(root) NOPASSWD: /usr/local/sbin/homebase-power machine poweroff'])
+                                 'alice ALL=(root) NOPASSWD: /usr/local/sbin/homebase-power machine poweroff',
+                                 'alice ALL=(root) NOPASSWD: /usr/local/sbin/homebase-power machine sleep'])
 
 
 class CleanupTest(unittest.TestCase):

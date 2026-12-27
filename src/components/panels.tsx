@@ -1,11 +1,11 @@
-import {memo, useMemo, useState} from 'react';
+import {memo, useEffect, useMemo, useState} from 'react';
 import {
-  Activity, AlertTriangle, ArrowDown, ArrowUp, ArrowUpDown, Box, Check, ChevronRight, Clock, Cpu, ExternalLink, Gauge,
-  HardDrive, Layers, MemoryStick, Network, Play, Plug, Plus, Power, RefreshCw, Search, Square, Terminal, Trash2, WifiOff, X,
+  Activity, AlertTriangle, ArrowDown, ArrowUp, ArrowUpDown, ArrowUpRight, Box, Check, ChevronRight, Clock, Cpu, ExternalLink, Gauge,
+  Globe, HardDrive, Layers, MemoryStick, Network, Play, Plug, Plus, Power, RefreshCw, Search, Square, Terminal, Trash2, WifiOff, X,
 } from 'lucide-react';
 import {AntigravityIcon, ClaudeIcon, CodexIcon, Num, OllamaIcon, SetupCommand, Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from './ui';
 import {AreaChart, Ring, Sparkline} from './charts';
-import {ago, bytes, clock, diskHealth, elapsed, energy, featureOn, health, levelColor, levelFor, money, rate, watts, workloadLabel} from '../lib/format';
+import {ago, bytes, clock, diskHealth, elapsed, energy, featureOn, getCached, health, levelColor, levelFor, money, parseContainerPorts, rate, setCached, watts, workloadLabel} from '../lib/format';
 import type {Agent, Container, Proc, Status} from '../lib/types';
 
 const pct1 = (v: number) => String(Math.round(v * 10) / 10);
@@ -139,22 +139,63 @@ const SearchBox = ({value, onChange, placeholder}: {value: string; onChange: (v:
     {value && <button type="button" aria-label="Clear filter" onClick={() => onChange('')}><X size={13} /></button>}</label>
 );
 
+type TailnetMeta = {tailnetHost?: string | null; tailscaleRoutes?: {url: string; port: number | null; public?: boolean}[]};
+
+function ContainerPortLinks({portsRaw, running, tailnet}: {portsRaw?: string; running: boolean; tailnet: TailnetMeta | null}) {
+  const parsed = parseContainerPorts(portsRaw);
+  if (!parsed.length) return <span className="dim">{portsRaw || '—'}</span>;
+  const host = typeof window !== 'undefined' ? window.location.hostname : '127.0.0.1';
+  const onTailnet = host.endsWith('.ts.net');
+  const isLoopback = host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
+  const tailnetHost = tailnet?.tailnetHost || (onTailnet ? host : null);
+  const routes = tailnet?.tailscaleRoutes || [];
+  return <span className="container-ports">{parsed.map(p => {
+    const route = routes.find(r => r.port === p.hostPort);
+    const localHref = p.proto === 'tcp'
+      ? `http://${!isLoopback && !onTailnet && !p.localOnly ? host : '127.0.0.1'}:${p.hostPort}`
+      : undefined;
+    const tailnetHref = route?.url || (p.proto === 'tcp' && !p.localOnly && tailnetHost ? `http://${tailnetHost}:${p.hostPort}` : undefined);
+    const portLabel = `:${p.hostPort}`;
+    if (!running || p.proto !== 'tcp') {
+      return <span key={`${p.hostPort}/${p.proto}`} className="svc-port-tag mono" title={`${p.hostPort}->${p.containerPort}/${p.proto}`}>{portLabel}</span>;
+    }
+    if (onTailnet) {
+      return <span key={`${p.hostPort}/${p.proto}`} className="container-port-pair">
+        {tailnetHref
+          ? <a href={tailnetHref} target="_blank" rel="noreferrer" className="button small svc-link tailnet" title={tailnetHref}><Globe size={11} /><span className="mono">{portLabel}</span><ArrowUpRight size={11} /></a>
+          : <span className="svc-port-tag mono" title={`Local only (${localHref})`}>{portLabel}</span>}
+      </span>;
+    }
+    return <span key={`${p.hostPort}/${p.proto}`} className="container-port-pair">
+      {localHref && <a href={localHref} target="_blank" rel="noreferrer" className="button small svc-link" title={localHref}><span className="mono">{portLabel}</span><ArrowUpRight size={11} /></a>}
+      {tailnetHref && <a href={tailnetHref} target="_blank" rel="noreferrer" className="button small svc-link tailnet" title={tailnetHref}><Globe size={11} /><span>Tailnet</span><ArrowUpRight size={11} /></a>}
+    </span>;
+  })}</span>;
+}
+
 export const ContainersPanel = memo(function ContainersPanel({d, busy, pending, onAction, onConfirm, full, go}: {
   d: Status | null; busy: boolean; pending?: string | null; full?: boolean; go?: () => void;
   onAction: (id: string, act: string) => void; onConfirm: (c: Container, act: 'stop' | 'restart') => void;
 }) {
   const [q, setQ] = useState(''), all = d?.containers.items || [];
+  const [tailnet, setTailnet] = useState<TailnetMeta | null>(() => getCached<TailnetMeta>('/api/power'));
+  useEffect(() => {
+    if (!full) return;
+    let live = true;
+    fetch('/api/power').then(r => r.ok ? r.json() : null).then(v => { if (live && v) setTailnet(setCached('/api/power', v as TailnetMeta)); }).catch(() => {});
+    return () => { live = false; };
+  }, [full]);
   const items = all.filter(c => !q || `${c.Names} ${c.Image}`.toLowerCase().includes(q.toLowerCase())), running = all.filter(c => c.State === 'running').length;
   return <Panel title="Containers" sub={`${running} running · ${all.length - running} stopped`} action={full ? all.length > 0 && <SearchBox value={q} onChange={setQ} placeholder="Filter containers" /> : go && <ViewAll onClick={go} />}>
     {!all.length ? <Empty compact={!full} icon={Box} title={!d ? 'Connecting…' : d.containers.available ? 'No containers yet' : 'Docker unavailable'}>{d?.containers.available ? 'Containers on this host will appear here.' : d?.containers.error || 'Waiting for the local agent…'}</Empty>
       : !items.length ? <Empty icon={Search} title="No matches">Nothing matches “{q}”.</Empty>
-      : <Table><TableHeader><TableRow><TableHead>Name / image</TableHead><TableHead>Status</TableHead><TableHead className="hide-sm">Uptime</TableHead>{full && <TableHead className="hide-sm">Ports</TableHead>}<TableHead className="right">Actions</TableHead></TableRow></TableHeader>
+      : <Table className="containers-table"><TableHeader><TableRow><TableHead>Name / image</TableHead><TableHead>Status</TableHead><TableHead className="hide-sm">Uptime</TableHead>{full && <TableHead className="hide-sm">Ports &amp; links</TableHead>}<TableHead className="right">Actions</TableHead></TableRow></TableHeader>
           <TableBody>{items.map(c => <TableRow key={c.ID}>
-            <TableCell><div className="resource-name"><span className="resource-icon"><Box size={16} /></span><div><strong>{c.Names}</strong><small>{c.Image}</small></div></div></TableCell>
-            <TableCell><Pill on={c.State === 'running'}>{c.State}</Pill></TableCell>
+            <TableCell className="ct-name"><div className="resource-name"><span className="resource-icon"><Box size={16} /></span><div><strong>{c.Names}</strong><small>{c.Image}</small>{full && c.Ports && <div className="container-ports-sm"><ContainerPortLinks portsRaw={c.Ports} running={c.State === 'running'} tailnet={tailnet} /></div>}</div></div></TableCell>
+            <TableCell className="ct-status"><Pill on={c.State === 'running'}>{c.State}</Pill></TableCell>
             <TableCell className="mono dim hide-sm">{c.Status}</TableCell>
-            {full && <TableCell className="mono dim hide-sm ports">{c.Ports || '—'}</TableCell>}
-            <TableCell><div className="row-actions">
+            {full && <TableCell className="hide-sm ports"><ContainerPortLinks portsRaw={c.Ports} running={c.State === 'running'} tailnet={tailnet} /></TableCell>}
+            <TableCell className="ct-actions"><div className="row-actions">
               <button title="View logs" aria-label={`View ${c.Names} logs`} disabled={busy} onClick={() => onAction(c.ID, 'logs')}><Busy on={pending === `docker:${c.ID}:logs`}><Terminal size={15} /></Busy></button>
               {c.State === 'running' ? <>
                 <button title="Restart" aria-label={`Restart ${c.Names}`} disabled={busy} onClick={() => onConfirm(c, 'restart')}><RefreshCw size={14} className={pending === `docker:${c.ID}:restart` ? 'spin' : ''} /></button>

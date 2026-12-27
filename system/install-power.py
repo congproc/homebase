@@ -10,7 +10,7 @@ FILES = [('homebase-power', SBIN / 'homebase-power', 0o755), ('server-smart-slee
          ('server-night-sleep.timer', UNITS / 'server-night-sleep.timer', 0o644)]
 DISABLED = {'enabled': False, 'sleepTime': '00:30', 'wakeTime': '05:00', 'blockSsh': True, 'blockTmux': True, 'services': {}}
 USERNAME = re.compile(r'[a-z_][a-z0-9_-]{0,31}\Z')
-RULES = ('apply', 'service *', 'smart *', 'desktop on', 'desktop off', 'machine reboot', 'machine poweroff',
+RULES = ('apply', 'service *', 'smart *', 'desktop on', 'desktop off', 'machine reboot', 'machine poweroff', 'machine sleep',
          'profile eco', 'profile balanced', 'profile performance', 'cleanup apt', 'cleanup snaps',
          'cleanup journal 200M', 'cleanup journal 500M', 'cleanup journal 1G')
 
